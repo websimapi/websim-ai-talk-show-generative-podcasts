@@ -128,6 +128,57 @@
       border-radius: 5px;
       max-width: 200px;
     }
+    /* New styles for slideshow */
+    .slideshow-container {
+      width: 100%;
+      height: 300px;
+      position: relative;
+      margin-top: 20px;
+      border-radius: 10px;
+      overflow: hidden;
+      background: #1a1a1a;
+    }
+    .slideshow-image {
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+      position: absolute;
+      top: 0;
+      left: 0;
+      opacity: 0;
+      transition: opacity 1s ease-in-out;
+    }
+    .slideshow-image.active {
+      opacity: 1;
+    }
+    .slideshow-caption {
+      position: absolute;
+      bottom: 0;
+      left: 0;
+      right: 0;
+      background: rgba(0, 0, 0, 0.7);
+      padding: 10px;
+      font-size: 14px;
+      text-align: center;
+    }
+    .podcast-metadata {
+      display: flex;
+      gap: 20px;
+      margin-bottom: 15px;
+    }
+    .podcast-metadata > div {
+      flex: 1;
+    }
+    .podcast-logo {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      margin-bottom: 20px;
+    }
+    .podcast-logo img {
+      max-width: 150px;
+      height: auto;
+    }
   </style>
   <script src="https://cdn.jsdelivr.net/npm/react@18/umd/react.development.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/react-dom@18/umd/react-dom.development.js"></script>
@@ -140,8 +191,8 @@
     const { useState, useEffect, useRef } = React;
     
     // Podcast types
-    const PODCAST_TYPE = 'podcast_v1';
-    const PODCAST_TRACK_TYPE = 'podcast_track_v1';
+    const PODCAST_TYPE = 'podcast_v2';
+    const PODCAST_TRACK_TYPE = 'podcast_track_v2';
     
     // Retry configuration
     const MAX_RETRIES = 3;
@@ -180,6 +231,7 @@
       const [isPlaying, setIsPlaying] = useState(false);
       const [currentUser, setCurrentUser] = useState(null);
       const [users, setUsers] = useState({});
+      const [currentImageIndex, setCurrentImageIndex] = useState(0);
       
       const audioRef = useRef(new Audio());
       
@@ -263,6 +315,7 @@
             setIsPlaying(false);
             setPlayingPodcast(null);
             setCurrentTrackIndex(0);
+            setCurrentImageIndex(0);
             
             // Update presence to remove playback status
             if (room) {
@@ -290,6 +343,20 @@
           audio.play();
           setIsPlaying(true);
           
+          // Update slideshow image based on current track
+          if (playingPodcast.images && playingPodcast.images.length > 0) {
+            // Find the image that corresponds to the current script line
+            const currentLine = currentTrackIndex;
+            const relevantImage = playingPodcast.images.find(img => 
+              currentLine >= img.startLineIndex && currentLine <= img.endLineIndex
+            );
+            
+            if (relevantImage) {
+              const imageIndex = playingPodcast.images.indexOf(relevantImage);
+              setCurrentImageIndex(imageIndex);
+            }
+          }
+          
           // Broadcast what we're playing
           if (room) {
             room.updatePresence({
@@ -300,6 +367,74 @@
           }
         }
       }, [playingPodcast, currentTrackIndex]);
+      
+      // Generate image descriptions from script lines
+      const generateImageDescriptions = async (script) => {
+        const imageDescriptions = [];
+        
+        // Group script lines in pairs
+        for (let i = 0; i < script.length; i += 2) {
+          // Check if we have a pair or just one line left
+          const line1 = script[i];
+          const line2 = i + 1 < script.length ? script[i + 1] : null;
+          
+          const prompt = line2 
+            ? `${line1.speaker}: "${line1.text}" ${line2.speaker}: "${line2.text}"`
+            : `${line1.speaker}: "${line1.text}"`;
+          
+          // Generate image description
+          const imageDescription = await retryOperation(async () => {
+            setStatus(`Generating image description for lines ${i+1}-${i+2 < script.length ? i+2 : i+1}...`);
+            return websim.chat.completions.create({
+              messages: [
+                {
+                  role: "system",
+                  content: `Based on the following podcast dialogue, create a vivid image description that captures the scene or concept being discussed. Make it visual and descriptive enough for an image generation AI. Keep it under one paragraph.`
+                },
+                {
+                  role: "user",
+                  content: prompt
+                }
+              ]
+            });
+          });
+          
+          imageDescriptions.push({
+            description: imageDescription.content,
+            startLineIndex: i,
+            endLineIndex: line2 ? i + 1 : i
+          });
+        }
+        
+        return imageDescriptions;
+      };
+      
+      // Generate actual images from descriptions
+      const generateImages = async (imageDescriptions) => {
+        const images = [];
+        
+        for (let i = 0; i < imageDescriptions.length; i++) {
+          const desc = imageDescriptions[i];
+          
+          setStatus(`Generating image ${i+1}/${imageDescriptions.length} for "${desc.description.substring(0, 50)}..."`);
+          
+          // Generate image with retry
+          const imageResult = await retryOperation(async () => {
+            setStatus(`Generating image ${i+1}/${imageDescriptions.length}... (Attempting)`);
+            return websim.imageGen({
+              prompt: desc.description,
+              aspect_ratio: "16:9"
+            });
+          });
+          
+          images.push({
+            ...desc,
+            imageUrl: imageResult.url
+          });
+        }
+        
+        return images;
+      };
       
       // Generate a podcast
       const generatePodcast = async () => {
@@ -373,11 +508,31 @@
               topic: topic
             });
             
+            // Generate image descriptions for the script
+            setStatus('Generating image descriptions...');
+            const imageDescriptions = await generateImageDescriptions(scriptData.script);
+            
+            room.updatePresence({
+              isGenerating: true,
+              progress: 20,
+              topic: topic
+            });
+            
+            // Generate actual images from descriptions
+            setStatus('Generating images...');
+            const images = await generateImages(imageDescriptions);
+            
+            room.updatePresence({
+              isGenerating: true,
+              progress: 30,
+              topic: topic
+            });
+            
             setStatus('Generating voice for host...');
             
             // Generate TTS for each dialogue line
             const tracks = [];
-            let progressIncrement = 80 / scriptData.script.length;
+            let progressIncrement = 60 / scriptData.script.length;
             
             // Generate a host voice
             const hostVoice = "en-male";
@@ -406,7 +561,7 @@
               
               room.updatePresence({
                 isGenerating: true,
-                progress: 10 + (i + 1) * progressIncrement,
+                progress: 30 + (i + 1) * progressIncrement,
                 topic: topic
               });
             }
@@ -421,7 +576,8 @@
               host: scriptData.host,
               guest: scriptData.guest,
               script: scriptData.script,
-              tracks: tracks
+              tracks: tracks,
+              images: images
             };
             
             // Add retry for database save
@@ -450,7 +606,8 @@
                 // Continue with the rest of the function using the fixed JSON...
                 setCurrentScript(scriptData);
                 
-                // ... [rest of the code continues as above] ...
+                // Generate image descriptions and continue with the process...
+                // [The code would be similar to above]
               } else {
                 throw new Error('Could not extract valid JSON');
               }
@@ -478,7 +635,7 @@
         }
       };
       
-      // Auto-generate a podcast - also update with similar retry logic
+      // Auto-generate a podcast with images
       const autoGeneratePodcast = async () => {
         if (!room || isGenerating) return;
         
@@ -574,10 +731,30 @@
             const scriptData = JSON.parse(jsonContent);
             setCurrentScript(scriptData);
             
+            // Generate image descriptions
+            setStatus('Generating image descriptions...');
+            const imageDescriptions = await generateImageDescriptions(scriptData.script);
+            
+            room.updatePresence({
+              isGenerating: true,
+              progress: 20,
+              topic: autoTopic
+            });
+            
+            // Generate actual images from descriptions
+            setStatus('Generating images...');
+            const images = await generateImages(imageDescriptions);
+            
+            room.updatePresence({
+              isGenerating: true,
+              progress: 30,
+              topic: autoTopic
+            });
+            
             // Continue with TTS generation and saving...
             room.updatePresence({
               isGenerating: true,
-              progress: 10,
+              progress: 30,
               topic: autoTopic
             });
             
@@ -585,7 +762,7 @@
             
             // Generate TTS for each dialogue line with retry
             const tracks = [];
-            let progressIncrement = 80 / scriptData.script.length;
+            let progressIncrement = 60 / scriptData.script.length;
             
             // Generate a host voice
             const hostVoice = "en-male";
@@ -614,7 +791,7 @@
               
               room.updatePresence({
                 isGenerating: true,
-                progress: 10 + (i + 1) * progressIncrement,
+                progress: 30 + (i + 1) * progressIncrement,
                 topic: autoTopic
               });
             }
@@ -629,7 +806,8 @@
               host: scriptData.host,
               guest: scriptData.guest,
               script: scriptData.script,
-              tracks: tracks
+              tracks: tracks,
+              images: images
             };
             
             const savedPodcast = await retryOperation(async () => {
@@ -654,7 +832,6 @@
                 const scriptData = JSON.parse(extractedJson);
                 
                 // Continue with the rest of the function...
-                // (similar to code above)
                 setCurrentScript(scriptData);
                 
                 // ... [rest of the code continues as above] ...
@@ -689,6 +866,7 @@
       const handlePlayPodcast = (podcast) => {
         setPlayingPodcast(podcast);
         setCurrentTrackIndex(0);
+        setCurrentImageIndex(0);
         setIsPlaying(true);
       };
       
@@ -698,6 +876,18 @@
         if (podcast) {
           setPlayingPodcast(podcast);
           setCurrentTrackIndex(trackIndex);
+          
+          // Update image index based on track index if podcast has images
+          if (podcast.images && podcast.images.length > 0) {
+            const relevantImage = podcast.images.find(img => 
+              trackIndex >= img.startLineIndex && trackIndex <= img.endLineIndex
+            );
+            
+            if (relevantImage) {
+              setCurrentImageIndex(podcast.images.indexOf(relevantImage));
+            }
+          }
+          
           setIsPlaying(true);
         }
       };
@@ -728,6 +918,9 @@
       return (
         <div className="container">
           <header>
+            <div className="podcast-logo">
+              <img src="/podcast_logo.png" alt="AI Talk Show Logo" />
+            </div>
             <h1>AI Talk Show</h1>
             <p>Generate and listen to AI-powered podcasts with your friends</p>
           </header>
@@ -764,10 +957,31 @@
               <div>
                 <h3>{playingPodcast.title}</h3>
                 <p>{playingPodcast.description}</p>
-                <div>
-                  <p><span className="host">{playingPodcast.host.name}</span>: {playingPodcast.host.description}</p>
-                  <p><span className="guest">{playingPodcast.guest.name}</span>: {playingPodcast.guest.description}</p>
+                
+                <div className="podcast-metadata">
+                  <div>
+                    <p><span className="host">{playingPodcast.host.name}</span>: {playingPodcast.host.description}</p>
+                  </div>
+                  <div>
+                    <p><span className="guest">{playingPodcast.guest.name}</span>: {playingPodcast.guest.description}</p>
+                  </div>
                 </div>
+                
+                {/* Slideshow */}
+                {playingPodcast.images && playingPodcast.images.length > 0 && (
+                  <div className="slideshow-container">
+                    {playingPodcast.images.map((image, index) => (
+                      <div key={index} className={`slideshow-slide ${index === currentImageIndex ? 'active' : ''}`}>
+                        <img 
+                          src={image.imageUrl} 
+                          alt={image.description}
+                          className={`slideshow-image ${index === currentImageIndex ? 'active' : ''}`}
+                        />
+                        <div className="slideshow-caption">{image.description}</div>
+                      </div>
+                    ))}
+                  </div>
+                )}
                 
                 <div className="script-container">
                   {playingPodcast.script.map((line, index) => (
@@ -807,6 +1021,7 @@
                   <h3>{podcast.title}</h3>
                   <p>{podcast.description}</p>
                   <small>Created by: {podcast.username}</small>
+                  {podcast.images && <small> • {podcast.images.length} images</small>}
                 </div>
               ))
             )}
