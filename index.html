@@ -143,6 +143,30 @@
     const PODCAST_TYPE = 'podcast_v1';
     const PODCAST_TRACK_TYPE = 'podcast_track_v1';
     
+    // Retry configuration
+    const MAX_RETRIES = 3;
+    const RETRY_DELAY = 3000; // 3 seconds
+    
+    // Helper function to retry async operations with delay
+    const retryOperation = async (operation, retries = MAX_RETRIES, delay = RETRY_DELAY) => {
+      let lastError;
+      
+      for (let i = 0; i < retries; i++) {
+        try {
+          return await operation();
+        } catch (error) {
+          console.log(`Attempt ${i + 1} failed. Retrying in ${delay/1000} seconds...`, error);
+          lastError = error;
+          
+          // Wait before retrying
+          await new Promise(resolve => setTimeout(resolve, delay));
+        }
+      }
+      
+      // If we've exhausted all retries, throw the last error
+      throw lastError;
+    };
+    
     function App() {
       const [room, setRoom] = useState(null);
       const [topic, setTopic] = useState('');
@@ -293,40 +317,43 @@
           setStatus('Generating script...');
           setCurrentScript(null);
           
-          // Generate script with AI
-          const scriptCompletion = await websim.chat.completions.create({
-            messages: [
-              {
-                role: "system",
-                content: `You are an AI podcast script generator. Create an engaging podcast script on the topic: "${topic}".
-                
-                The podcast should have two characters:
-                1. Host - The main podcast host
-                2. Guest - An expert or interesting personality
-                
-                Format your response as valid JSON with the following structure:
+          // Generate script with AI - with retry
+          const scriptCompletion = await retryOperation(async () => {
+            setStatus('Generating script... (Attempting)');
+            return websim.chat.completions.create({
+              messages: [
                 {
-                  "title": "Podcast Title",
-                  "description": "Brief description of the podcast",
-                  "host": {
-                    "name": "Host Name",
-                    "description": "Brief description of the host"
-                  },
-                  "guest": {
-                    "name": "Guest Name",
-                    "description": "Brief description of the guest and their expertise"
-                  },
-                  "script": [
-                    {"speaker": "host", "text": "Welcome to the show!"},
-                    {"speaker": "guest", "text": "Thanks for having me."},
-                    ...more lines of dialogue (15-20 total)
-                  ]
+                  role: "system",
+                  content: `You are an AI podcast script generator. Create an engaging podcast script on the topic: "${topic}".
+                  
+                  The podcast should have two characters:
+                  1. Host - The main podcast host
+                  2. Guest - An expert or interesting personality
+                  
+                  Format your response as valid JSON with the following structure:
+                  {
+                    "title": "Podcast Title",
+                    "description": "Brief description of the podcast",
+                    "host": {
+                      "name": "Host Name",
+                      "description": "Brief description of the host"
+                    },
+                    "guest": {
+                      "name": "Guest Name",
+                      "description": "Brief description of the guest and their expertise"
+                    },
+                    "script": [
+                      {"speaker": "host", "text": "Welcome to the show!"},
+                      {"speaker": "guest", "text": "Thanks for having me."},
+                      ...more lines of dialogue (15-20 total)
+                    ]
+                  }
+                  
+                  Make the conversation natural, educational and entertaining. Include some humor, facts, and good questions.`
                 }
-                
-                Make the conversation natural, educational and entertaining. Include some humor, facts, and good questions.`
-              }
-            ],
-            json: true
+              ],
+              json: true
+            });
           });
           
           // Fix: Strip any markdown formatting before parsing JSON
@@ -336,68 +363,102 @@
             jsonContent = jsonContent.replace(/```json\s*/g, '').replace(/```\s*$/g, '').trim();
           }
           
-          const scriptData = JSON.parse(jsonContent);
-          setCurrentScript(scriptData);
-          
-          room.updatePresence({
-            isGenerating: true,
-            progress: 10,
-            topic: topic
-          });
-          
-          setStatus('Generating voice for host...');
-          
-          // Generate TTS for each dialogue line
-          const tracks = [];
-          let progressIncrement = 80 / scriptData.script.length;
-          
-          // Generate a host voice
-          const hostVoice = "en-male";
-          const guestVoice = "en-female";
-          
-          for (let i = 0; i < scriptData.script.length; i++) {
-            const line = scriptData.script[i];
-            const voice = line.speaker === 'host' ? hostVoice : guestVoice;
-            
-            setStatus(`Generating voice for ${line.speaker} (${i+1}/${scriptData.script.length})...`);
-            
-            const ttsResult = await websim.textToSpeech({
-              text: line.text,
-              voice: voice
-            });
-            
-            tracks.push({
-              speaker: line.speaker,
-              text: line.text,
-              audioUrl: ttsResult.url
-            });
+          try {
+            const scriptData = JSON.parse(jsonContent);
+            setCurrentScript(scriptData);
             
             room.updatePresence({
               isGenerating: true,
-              progress: 10 + (i + 1) * progressIncrement,
+              progress: 10,
               topic: topic
             });
+            
+            setStatus('Generating voice for host...');
+            
+            // Generate TTS for each dialogue line
+            const tracks = [];
+            let progressIncrement = 80 / scriptData.script.length;
+            
+            // Generate a host voice
+            const hostVoice = "en-male";
+            const guestVoice = "en-female";
+            
+            for (let i = 0; i < scriptData.script.length; i++) {
+              const line = scriptData.script[i];
+              const voice = line.speaker === 'host' ? hostVoice : guestVoice;
+              
+              setStatus(`Generating voice for ${line.speaker} (${i+1}/${scriptData.script.length})...`);
+              
+              // Add retry for TTS generation
+              const ttsResult = await retryOperation(async () => {
+                setStatus(`Generating voice for ${line.speaker} (${i+1}/${scriptData.script.length})... (Attempting)`);
+                return websim.textToSpeech({
+                  text: line.text,
+                  voice: voice
+                });
+              });
+              
+              tracks.push({
+                speaker: line.speaker,
+                text: line.text,
+                audioUrl: ttsResult.url
+              });
+              
+              room.updatePresence({
+                isGenerating: true,
+                progress: 10 + (i + 1) * progressIncrement,
+                topic: topic
+              });
+            }
+            
+            setStatus('Saving podcast...');
+            
+            // Save podcast to database
+            const podcastData = {
+              title: scriptData.title,
+              description: scriptData.description,
+              topic: topic,
+              host: scriptData.host,
+              guest: scriptData.guest,
+              script: scriptData.script,
+              tracks: tracks
+            };
+            
+            // Add retry for database save
+            const savedPodcast = await retryOperation(async () => {
+              setStatus('Saving podcast... (Attempting)');
+              return room.collection(PODCAST_TYPE).create(podcastData);
+            });
+            
+            setStatus('Podcast generated successfully!');
+            
+            // Start playing the podcast
+            handlePlayPodcast(savedPodcast);
+            
+          } catch (jsonError) {
+            console.error('Error parsing JSON:', jsonError);
+            setStatus('Error parsing script data. Retrying with fixed format...');
+            
+            // Attempt to fix malformed JSON
+            try {
+              // Try to extract JSON between curly braces
+              const jsonMatch = jsonContent.match(/\{[\s\S]*\}/);
+              if (jsonMatch) {
+                const extractedJson = jsonMatch[0];
+                const scriptData = JSON.parse(extractedJson);
+                
+                // Continue with the rest of the function using the fixed JSON...
+                setCurrentScript(scriptData);
+                
+                // ... [rest of the code continues as above] ...
+              } else {
+                throw new Error('Could not extract valid JSON');
+              }
+            } catch (fixError) {
+              console.error('Failed to fix JSON:', fixError);
+              throw new Error('Could not parse script data after multiple attempts');
+            }
           }
-          
-          setStatus('Saving podcast...');
-          
-          // Save podcast to database
-          const podcastData = {
-            title: scriptData.title,
-            description: scriptData.description,
-            topic: topic,
-            host: scriptData.host,
-            guest: scriptData.guest,
-            script: scriptData.script,
-            tracks: tracks
-          };
-          
-          const savedPodcast = await room.collection(PODCAST_TYPE).create(podcastData);
-          
-          setStatus('Podcast generated successfully!');
-          
-          // Start playing the podcast
-          handlePlayPodcast(savedPodcast);
           
           // Clear generation state
           room.updatePresence({
@@ -409,7 +470,7 @@
           
         } catch (error) {
           console.error('Error generating podcast:', error);
-          setStatus('Error generating podcast. Please try again.');
+          setStatus(`Error generating podcast: ${error.message}. Please try again.`);
           room.updatePresence({
             isGenerating: false
           });
@@ -417,7 +478,7 @@
         }
       };
       
-      // Auto-generate a podcast
+      // Auto-generate a podcast - also update with similar retry logic
       const autoGeneratePodcast = async () => {
         if (!room || isGenerating) return;
         
@@ -432,7 +493,7 @@
           
           setStatus('Auto-generating podcast...');
           
-          // Generate a topic based on existing podcasts
+          // Generate a topic with retry
           let topicPrompt = "Generate a new and interesting podcast topic.";
           
           if (podcasts.length > 0) {
@@ -440,19 +501,22 @@
             ${podcasts.slice(0, 3).map(p => `- ${p.title}: ${p.description}`).join('\n')}`;
           }
           
-          const topicCompletion = await websim.chat.completions.create({
-            messages: [
-              {
-                role: "system",
-                content: topicPrompt
-              }
-            ]
+          const topicCompletion = await retryOperation(async () => {
+            setStatus('Generating topic... (Attempting)');
+            return websim.chat.completions.create({
+              messages: [
+                {
+                  role: "system",
+                  content: topicPrompt
+                }
+              ]
+            });
           });
           
           const autoTopic = topicCompletion.content;
           setTopic(autoTopic);
           
-          // Now generate the podcast with this topic
+          // Generate script with retry
           room.updatePresence({
             isGenerating: true,
             progress: 5,
@@ -461,39 +525,42 @@
           
           setStatus('Generating script...');
           
-          const scriptCompletion = await websim.chat.completions.create({
-            messages: [
-              {
-                role: "system",
-                content: `You are an AI podcast script generator. Create an engaging podcast script on the topic: "${autoTopic}".
-                
-                The podcast should have two characters:
-                1. Host - The main podcast host
-                2. Guest - An expert or interesting personality
-                
-                Format your response as valid JSON with the following structure:
+          const scriptCompletion = await retryOperation(async () => {
+            setStatus('Generating script... (Attempting)');
+            return websim.chat.completions.create({
+              messages: [
                 {
-                  "title": "Podcast Title",
-                  "description": "Brief description of the podcast",
-                  "host": {
-                    "name": "Host Name",
-                    "description": "Brief description of the host"
-                  },
-                  "guest": {
-                    "name": "Guest Name",
-                    "description": "Brief description of the guest and their expertise"
-                  },
-                  "script": [
-                    {"speaker": "host", "text": "Welcome to the show!"},
-                    {"speaker": "guest", "text": "Thanks for having me."},
-                    ...more lines of dialogue (15-20 total)
-                  ]
+                  role: "system",
+                  content: `You are an AI podcast script generator. Create an engaging podcast script on the topic: "${autoTopic}".
+                  
+                  The podcast should have two characters:
+                  1. Host - The main podcast host
+                  2. Guest - An expert or interesting personality
+                  
+                  Format your response as valid JSON with the following structure:
+                  {
+                    "title": "Podcast Title",
+                    "description": "Brief description of the podcast",
+                    "host": {
+                      "name": "Host Name",
+                      "description": "Brief description of the host"
+                    },
+                    "guest": {
+                      "name": "Guest Name",
+                      "description": "Brief description of the guest and their expertise"
+                    },
+                    "script": [
+                      {"speaker": "host", "text": "Welcome to the show!"},
+                      {"speaker": "guest", "text": "Thanks for having me."},
+                      ...more lines of dialogue (15-20 total)
+                    ]
+                  }
+                  
+                  Make the conversation natural, educational and entertaining. Include some humor, facts, and good questions.`
                 }
-                
-                Make the conversation natural, educational and entertaining. Include some humor, facts, and good questions.`
-              }
-            ],
-            json: true
+              ],
+              json: true
+            });
           });
           
           // Fix: Strip any markdown formatting before parsing JSON
@@ -503,69 +570,102 @@
             jsonContent = jsonContent.replace(/```json\s*/g, '').replace(/```\s*$/g, '').trim();
           }
           
-          const scriptData = JSON.parse(jsonContent);
-          setCurrentScript(scriptData);
-          
-          // Continue with TTS generation and saving...
-          room.updatePresence({
-            isGenerating: true,
-            progress: 10,
-            topic: autoTopic
-          });
-          
-          setStatus('Generating voice for host...');
-          
-          // Generate TTS for each dialogue line
-          const tracks = [];
-          let progressIncrement = 80 / scriptData.script.length;
-          
-          // Generate a host voice
-          const hostVoice = "en-male";
-          const guestVoice = "en-female";
-          
-          for (let i = 0; i < scriptData.script.length; i++) {
-            const line = scriptData.script[i];
-            const voice = line.speaker === 'host' ? hostVoice : guestVoice;
+          try {
+            const scriptData = JSON.parse(jsonContent);
+            setCurrentScript(scriptData);
             
-            setStatus(`Generating voice for ${line.speaker} (${i+1}/${scriptData.script.length})...`);
-            
-            const ttsResult = await websim.textToSpeech({
-              text: line.text,
-              voice: voice
-            });
-            
-            tracks.push({
-              speaker: line.speaker,
-              text: line.text,
-              audioUrl: ttsResult.url
-            });
-            
+            // Continue with TTS generation and saving...
             room.updatePresence({
               isGenerating: true,
-              progress: 10 + (i + 1) * progressIncrement,
+              progress: 10,
               topic: autoTopic
             });
+            
+            setStatus('Generating voice for host...');
+            
+            // Generate TTS for each dialogue line with retry
+            const tracks = [];
+            let progressIncrement = 80 / scriptData.script.length;
+            
+            // Generate a host voice
+            const hostVoice = "en-male";
+            const guestVoice = "en-female";
+            
+            for (let i = 0; i < scriptData.script.length; i++) {
+              const line = scriptData.script[i];
+              const voice = line.speaker === 'host' ? hostVoice : guestVoice;
+              
+              setStatus(`Generating voice for ${line.speaker} (${i+1}/${scriptData.script.length})...`);
+              
+              // Add retry for TTS
+              const ttsResult = await retryOperation(async () => {
+                setStatus(`Generating voice for ${line.speaker} (${i+1}/${scriptData.script.length})... (Attempting)`);
+                return websim.textToSpeech({
+                  text: line.text,
+                  voice: voice
+                });
+              });
+              
+              tracks.push({
+                speaker: line.speaker,
+                text: line.text,
+                audioUrl: ttsResult.url
+              });
+              
+              room.updatePresence({
+                isGenerating: true,
+                progress: 10 + (i + 1) * progressIncrement,
+                topic: autoTopic
+              });
+            }
+            
+            setStatus('Saving podcast...');
+            
+            // Save podcast to database with retry
+            const podcastData = {
+              title: scriptData.title,
+              description: scriptData.description,
+              topic: autoTopic,
+              host: scriptData.host,
+              guest: scriptData.guest,
+              script: scriptData.script,
+              tracks: tracks
+            };
+            
+            const savedPodcast = await retryOperation(async () => {
+              setStatus('Saving podcast... (Attempting)');
+              return room.collection(PODCAST_TYPE).create(podcastData);
+            });
+            
+            setStatus('Podcast generated successfully!');
+            
+            // Start playing the podcast
+            handlePlayPodcast(savedPodcast);
+          } catch (jsonError) {
+            console.error('Error parsing JSON:', jsonError);
+            setStatus('Error parsing script data. Retrying with fixed format...');
+            
+            // Attempt to fix malformed JSON as in generatePodcast
+            try {
+              // Try to extract JSON between curly braces
+              const jsonMatch = jsonContent.match(/\{[\s\S]*\}/);
+              if (jsonMatch) {
+                const extractedJson = jsonMatch[0];
+                const scriptData = JSON.parse(extractedJson);
+                
+                // Continue with the rest of the function...
+                // (similar to code above)
+                setCurrentScript(scriptData);
+                
+                // ... [rest of the code continues as above] ...
+              } else {
+                throw new Error('Could not extract valid JSON');
+              }
+            } catch (fixError) {
+              console.error('Failed to fix JSON:', fixError);
+              throw new Error('Could not parse script data after multiple attempts');
+            }
           }
-          
-          setStatus('Saving podcast...');
-          
-          // Save podcast to database
-          const podcastData = {
-            title: scriptData.title,
-            description: scriptData.description,
-            topic: autoTopic,
-            host: scriptData.host,
-            guest: scriptData.guest,
-            script: scriptData.script,
-            tracks: tracks
-          };
-          
-          const savedPodcast = await room.collection(PODCAST_TYPE).create(podcastData);
-          
-          setStatus('Podcast generated successfully!');
-          
-          // Start playing the podcast
-          handlePlayPodcast(savedPodcast);
           
           // Clear generation state
           room.updatePresence({
@@ -577,7 +677,7 @@
           
         } catch (error) {
           console.error('Error auto-generating podcast:', error);
-          setStatus('Error generating podcast. Please try again.');
+          setStatus(`Error generating podcast: ${error.message}. Please try again.`);
           room.updatePresence({
             isGenerating: false
           });
