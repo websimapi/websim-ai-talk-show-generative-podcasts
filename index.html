@@ -14,7 +14,7 @@
       line-height: 1.6;
     }
     .container {
-      max-width: 1000px;
+      max-width: 1200px;
       margin: 0 auto;
       padding: 20px;
     }
@@ -60,16 +60,86 @@
       padding: 20px;
       border-radius: 10px;
       margin-bottom: 20px;
-      min-height: 300px;
     }
+    
+    /* Updated layout for better player experience */
+    .player-layout {
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+    }
+    
+    @media (min-width: 900px) {
+      .player-layout {
+        flex-direction: row;
+      }
+      .player-main {
+        flex: 3;
+      }
+      .player-script {
+        flex: 2;
+      }
+    }
+    
+    .player-main, .player-script {
+      background: #1a1a1a;
+      border-radius: 10px;
+      padding: 15px;
+    }
+    
+    /* Improved slideshow container */
+    .slideshow-container {
+      width: 100%;
+      height: 350px;
+      position: relative;
+      border-radius: 10px;
+      overflow: hidden;
+      background: #1a1a1a;
+      margin-bottom: 15px;
+    }
+    
+    .slideshow-image {
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+      position: absolute;
+      top: 0;
+      left: 0;
+      opacity: 0;
+      transition: opacity 1s ease-in-out;
+    }
+    
+    .slideshow-image.active {
+      opacity: 1;
+    }
+    
+    /* Improved caption display */
+    .slideshow-caption {
+      position: absolute;
+      bottom: 0;
+      left: 0;
+      right: 0;
+      background: rgba(0, 0, 0, 0.7);
+      padding: 10px;
+      font-size: 14px;
+      text-align: center;
+      backdrop-filter: blur(5px);
+      transition: opacity 0.3s;
+      opacity: 0.7;
+    }
+    
+    .slideshow-container:hover .slideshow-caption {
+      opacity: 1;
+    }
+    
     .script-container {
-      max-height: 300px;
+      max-height: 350px;
       overflow-y: auto;
       padding: 10px;
       background: #3E3E3E;
       border-radius: 5px;
-      margin-top: 15px;
     }
+    
     .podcasts-list {
       background: #282828;
       padding: 20px;
@@ -128,39 +198,7 @@
       border-radius: 5px;
       max-width: 200px;
     }
-    /* New styles for slideshow */
-    .slideshow-container {
-      width: 100%;
-      height: 300px;
-      position: relative;
-      margin-top: 20px;
-      border-radius: 10px;
-      overflow: hidden;
-      background: #1a1a1a;
-    }
-    .slideshow-image {
-      width: 100%;
-      height: 100%;
-      object-fit: contain;
-      position: absolute;
-      top: 0;
-      left: 0;
-      opacity: 0;
-      transition: opacity 1s ease-in-out;
-    }
-    .slideshow-image.active {
-      opacity: 1;
-    }
-    .slideshow-caption {
-      position: absolute;
-      bottom: 0;
-      left: 0;
-      right: 0;
-      background: rgba(0, 0, 0, 0.7);
-      padding: 10px;
-      font-size: 14px;
-      text-align: center;
-    }
+
     .podcast-metadata {
       display: flex;
       gap: 20px;
@@ -178,6 +216,37 @@
     .podcast-logo img {
       max-width: 150px;
       height: auto;
+    }
+    
+    .section-title {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 15px;
+    }
+    
+    .section-title img {
+      width: 24px;
+      height: 24px;
+    }
+    
+    .progress-indicator {
+      display: flex;
+      align-items: center;
+      margin-top: 10px;
+      gap: 5px;
+    }
+    
+    .progress-dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: #3E3E3E;
+      transition: background 0.3s;
+    }
+    
+    .progress-dot.active {
+      background: #1DB954;
     }
   </style>
   <script src="https://cdn.jsdelivr.net/npm/react@18/umd/react.development.js"></script>
@@ -232,8 +301,10 @@
       const [currentUser, setCurrentUser] = useState(null);
       const [users, setUsers] = useState({});
       const [currentImageIndex, setCurrentImageIndex] = useState(0);
+      const [showImageCaption, setShowImageCaption] = useState(true);
       
       const audioRef = useRef(new Audio());
+      const scriptContainerRef = useRef(null);
       
       // Initialize WebsimSocket and load existing podcasts
       useEffect(() => {
@@ -290,6 +361,16 @@
         
         return () => unsubscribe();
       }, [room]);
+      
+      // Scroll to current script line when it changes
+      useEffect(() => {
+        if (playingPodcast && scriptContainerRef.current) {
+          const activeElement = scriptContainerRef.current.querySelector('.now-playing');
+          if (activeElement) {
+            activeElement.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          }
+        }
+      }, [currentTrackIndex, playingPodcast]);
       
       // Auto-generate podcast if no activity for 5 minutes
       useEffect(() => {
@@ -884,7 +965,8 @@
             );
             
             if (relevantImage) {
-              setCurrentImageIndex(podcast.images.indexOf(relevantImage));
+              const imageIndex = podcast.images.indexOf(relevantImage);
+              setCurrentImageIndex(imageIndex);
             }
           }
           
@@ -913,6 +995,11 @@
             });
           }
         }
+      };
+      
+      // Toggle caption visibility
+      const toggleCaption = () => {
+        setShowImageCaption(!showImageCaption);
       };
       
       return (
@@ -967,39 +1054,73 @@
                   </div>
                 </div>
                 
-                {/* Slideshow */}
-                {playingPodcast.images && playingPodcast.images.length > 0 && (
-                  <div className="slideshow-container">
-                    {playingPodcast.images.map((image, index) => (
-                      <div key={index} className={`slideshow-slide ${index === currentImageIndex ? 'active' : ''}`}>
-                        <img 
-                          src={image.imageUrl} 
-                          alt={image.description}
-                          className={`slideshow-image ${index === currentImageIndex ? 'active' : ''}`}
-                        />
-                        <div className="slideshow-caption">{image.description}</div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-                
-                <div className="script-container">
-                  {playingPodcast.script.map((line, index) => (
-                    <div 
-                      key={index} 
-                      className={`script-line ${index === currentTrackIndex ? 'now-playing' : ''}`}
-                    >
-                      <span className={line.speaker === 'host' ? 'host' : 'guest'}>
-                        {line.speaker === 'host' ? playingPodcast.host.name : playingPodcast.guest.name}:
-                      </span> {line.text}
+                {/* Rearranged player layout */}
+                <div className="player-layout">
+                  {/* Main content with slideshow */}
+                  <div className="player-main">
+                    <div className="section-title">
+                      <img src="/microphone.png" alt="Slideshow" width="24" height="24" />
+                      <h3>Podcast Visualization</h3>
                     </div>
-                  ))}
-                </div>
-                
-                <div className="player-controls">
-                  <button onClick={togglePlayback}>
-                    {isPlaying ? 'Pause' : 'Play'}
-                  </button>
+                    
+                    {playingPodcast.images && playingPodcast.images.length > 0 && (
+                      <div className="slideshow-container">
+                        {playingPodcast.images.map((image, index) => (
+                          <img 
+                            key={index}
+                            src={image.imageUrl} 
+                            alt="Podcast visualization"
+                            className={`slideshow-image ${index === currentImageIndex ? 'active' : ''}`}
+                          />
+                        ))}
+                        {showImageCaption && (
+                          <div className="slideshow-caption">
+                            {playingPodcast.images[currentImageIndex]?.description}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                    
+                    {/* Image navigation indicators */}
+                    {playingPodcast.images && playingPodcast.images.length > 1 && (
+                      <div className="progress-indicator">
+                        {playingPodcast.images.map((_, index) => (
+                          <div 
+                            key={index} 
+                            className={`progress-dot ${index === currentImageIndex ? 'active' : ''}`}
+                          />
+                        ))}
+                      </div>
+                    )}
+                    
+                    <div className="player-controls">
+                      <button onClick={togglePlayback}>
+                        {isPlaying ? 'Pause' : 'Play'}
+                      </button>
+                      <button onClick={toggleCaption}>
+                        {showImageCaption ? 'Hide Caption' : 'Show Caption'}
+                      </button>
+                    </div>
+                  </div>
+                  
+                  {/* Script panel */}
+                  <div className="player-script">
+                    <div className="section-title">
+                      <h3>Transcript</h3>
+                    </div>
+                    <div className="script-container" ref={scriptContainerRef}>
+                      {playingPodcast.script.map((line, index) => (
+                        <div 
+                          key={index} 
+                          className={`script-line ${index === currentTrackIndex ? 'now-playing' : ''}`}
+                        >
+                          <span className={line.speaker === 'host' ? 'host' : 'guest'}>
+                            {line.speaker === 'host' ? playingPodcast.host.name : playingPodcast.guest.name}:
+                          </span> {line.text}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
                 </div>
               </div>
             ) : (
