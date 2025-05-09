@@ -249,60 +249,56 @@
       background: #1DB954;
     }
     
-    /* Download button styles */
-    .download-button {
+    /* Speaker avatars styling */
+    .avatars-container {
       display: flex;
+      justify-content: space-around;
       align-items: center;
-      justify-content: center;
-      gap: 8px;
-      background: #E91E63;
-      color: white;
-      font-weight: bold;
-      padding: 12px 15px;
-      border-radius: 5px;
-      cursor: pointer;
-      transition: background 0.3s;
-      margin-top: 15px;
+      margin: 20px 0;
+      height: 180px;
     }
     
-    .download-button:hover {
-      background: #F06292;
+    .speaker-avatar {
+      width: 150px;
+      height: 150px;
+      transition: all 0.3s ease;
+      filter: grayscale(50%);
+      opacity: 0.7;
+      position: relative;
     }
     
-    .download-button:disabled {
-      background: #666;
-      cursor: not-allowed;
+    .speaker-avatar.active {
+      filter: grayscale(0%);
+      opacity: 1;
+      animation: bounce 0.5s infinite alternate;
     }
     
-    /* Export progress */
-    .export-progress {
-      margin-top: 10px;
-      height: 10px;
-      background: #3E3E3E;
-      border-radius: 5px;
-      overflow: hidden;
-      display: none;
+    @keyframes bounce {
+      from {
+        transform: translateY(0px);
+      }
+      to {
+        transform: translateY(-10px);
+      }
     }
     
-    .export-progress-bar {
-      height: 100%;
-      background: #E91E63;
-      width: 0%;
-      transition: width 0.3s;
-    }
-    
-    .export-status {
-      font-size: 14px;
-      color: #ccc;
-      margin-top: 5px;
+    .speaker-name {
       text-align: center;
-      min-height: 20px;
+      margin-top: 5px;
+      font-weight: bold;
+    }
+    
+    .host-name {
+      color: #1DB954;
+    }
+    
+    .guest-name {
+      color: #E91E63;
     }
   </style>
   <script src="https://cdn.jsdelivr.net/npm/react@18/umd/react.development.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/react-dom@18/umd/react-dom.development.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/@babel/standalone/babel.min.js"></script>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
 </head>
 <body>
   <div id="app"></div>
@@ -311,8 +307,8 @@
     const { useState, useEffect, useRef } = React;
     
     // Podcast types
-    const PODCAST_TYPE = 'podcast_v2';
-    const PODCAST_TRACK_TYPE = 'podcast_track_v2';
+    const PODCAST_TYPE = 'podcast_v3';
+    const PODCAST_TRACK_TYPE = 'podcast_track_v3';
     
     // Retry configuration
     const MAX_RETRIES = 3;
@@ -353,16 +349,9 @@
       const [users, setUsers] = useState({});
       const [currentImageIndex, setCurrentImageIndex] = useState(0);
       const [showImageCaption, setShowImageCaption] = useState(true);
-      // New states for export functionality
-      const [isExporting, setIsExporting] = useState(false);
-      const [exportProgress, setExportProgress] = useState(0);
-      const [exportStatus, setExportStatus] = useState('');
       
       const audioRef = useRef(new Audio());
       const scriptContainerRef = useRef(null);
-      const canvasRef = useRef(null);
-      const videoRef = useRef(null);
-      const mediaRecorderRef = useRef(null);
       
       // Initialize WebsimSocket and load existing podcasts
       useEffect(() => {
@@ -575,6 +564,43 @@
         return images;
       };
       
+      // Generate speaker avatars with transparent backgrounds
+      const generateSpeakerAvatars = async (host, guest) => {
+        const avatars = {};
+        
+        setStatus('Generating host avatar...');
+        
+        // Generate host avatar with retry
+        const hostAvatarDescription = `Portrait of ${host.name}, ${host.description}. Professional podcast host style. White background for transparency.`;
+        
+        const hostAvatar = await retryOperation(async () => {
+          setStatus('Generating host avatar... (Attempting)');
+          return websim.imageGen({
+            prompt: hostAvatarDescription,
+            aspect_ratio: "1:1"
+          });
+        });
+        
+        avatars.host = hostAvatar.url;
+        
+        setStatus('Generating guest avatar...');
+        
+        // Generate guest avatar with retry
+        const guestAvatarDescription = `Portrait of ${guest.name}, ${guest.description}. Professional podcast guest style. White background for transparency.`;
+        
+        const guestAvatar = await retryOperation(async () => {
+          setStatus('Generating guest avatar... (Attempting)');
+          return websim.imageGen({
+            prompt: guestAvatarDescription,
+            aspect_ratio: "1:1"
+          });
+        });
+        
+        avatars.guest = guestAvatar.url;
+        
+        return avatars;
+      };
+      
       // Generate a podcast
       const generatePodcast = async () => {
         if (!room || !topic.trim() || isGenerating) return;
@@ -647,6 +673,16 @@
               topic: topic
             });
             
+            // Generate speaker avatars
+            setStatus('Generating speaker avatars...');
+            const speakerAvatars = await generateSpeakerAvatars(scriptData.host, scriptData.guest);
+            
+            room.updatePresence({
+              isGenerating: true,
+              progress: 15,
+              topic: topic
+            });
+            
             // Generate image descriptions for the script
             setStatus('Generating image descriptions...');
             const imageDescriptions = await generateImageDescriptions(scriptData.script);
@@ -716,7 +752,8 @@
               guest: scriptData.guest,
               script: scriptData.script,
               tracks: tracks,
-              images: images
+              images: images,
+              speakerAvatars: speakerAvatars // Add speaker avatars to podcast data
             };
             
             // Add retry for database save
@@ -870,6 +907,16 @@
             const scriptData = JSON.parse(jsonContent);
             setCurrentScript(scriptData);
             
+            // Generate speaker avatars
+            setStatus('Generating speaker avatars...');
+            const speakerAvatars = await generateSpeakerAvatars(scriptData.host, scriptData.guest);
+            
+            room.updatePresence({
+              isGenerating: true,
+              progress: 15,
+              topic: autoTopic
+            });
+            
             // Generate image descriptions
             setStatus('Generating image descriptions...');
             const imageDescriptions = await generateImageDescriptions(scriptData.script);
@@ -946,7 +993,8 @@
               guest: scriptData.guest,
               script: scriptData.script,
               tracks: tracks,
-              images: images
+              images: images,
+              speakerAvatars: speakerAvatars // Add speaker avatars to podcast data
             };
             
             const savedPodcast = await retryOperation(async () => {
@@ -1060,462 +1108,6 @@
         setShowImageCaption(!showImageCaption);
       };
       
-      // Function to download podcast as MP4
-      const downloadPodcastAsMP4 = async () => {
-        if (!playingPodcast || !playingPodcast.tracks || !playingPodcast.images) {
-          setExportStatus('No podcast data available to export');
-          return;
-        }
-        
-        setIsExporting(true);
-        setExportProgress(0);
-        setExportStatus('Preparing export...');
-        
-        try {
-          // Create a hidden canvas element
-          const canvas = document.createElement('canvas');
-          canvas.width = 1280;
-          canvas.height = 720;
-          const ctx = canvas.getContext('2d');
-          
-          // Create a temporary video element
-          const videoElement = document.createElement('video');
-          videoElement.width = canvas.width;
-          videoElement.height = canvas.height;
-          videoElement.muted = true;
-          document.body.appendChild(videoElement);
-          
-          // Create a MediaRecorder to record the canvas
-          const stream = canvas.captureStream(30); // 30 FPS
-          
-          // Create an audio context
-          const audioContext = new (window.AudioContext || window.webkitAudioContext)();
-          const audioDestination = audioContext.createMediaStreamDestination();
-          
-          // Load all audio tracks and create a merged audio stream
-          setExportStatus('Loading audio tracks...');
-          
-          const audioBuffers = [];
-          let totalDuration = 0;
-          
-          // Load all audio files first with retry logic
-          for (let i = 0; i < playingPodcast.tracks.length; i++) {
-            setExportProgress(Math.floor((i / playingPodcast.tracks.length) * 30));
-            setExportStatus(`Loading audio track ${i+1}/${playingPodcast.tracks.length}...`);
-            
-            const track = playingPodcast.tracks[i];
-            
-            // Add retry logic for fetching audio
-            const audioArrayBuffer = await retryOperation(async () => {
-              setExportStatus(`Loading audio track ${i+1}/${playingPodcast.tracks.length}... (Attempting)`);
-              try {
-                const response = await fetch(track.audioUrl, { mode: 'cors', cache: 'force-cache' });
-                if (!response.ok) {
-                  throw new Error(`HTTP error! status: ${response.status}`);
-                }
-                return await response.arrayBuffer();
-              } catch (err) {
-                console.error(`Error fetching audio ${i+1}:`, err);
-                throw err;
-              }
-            });
-            
-            try {
-              const audioBuffer = await audioContext.decodeAudioData(audioArrayBuffer);
-              audioBuffers.push(audioBuffer);
-              totalDuration += audioBuffer.duration;
-            } catch (decodeError) {
-              console.error(`Error decoding audio ${i+1}:`, decodeError);
-              setExportStatus(`Error decoding audio track ${i+1}. Trying to continue...`);
-              // Add a silent buffer as a fallback
-              const sampleRate = 44100;
-              const silentBuffer = audioContext.createBuffer(2, sampleRate, sampleRate);
-              audioBuffers.push(silentBuffer);
-              totalDuration += 1; // Add 1 second for the silent buffer
-            }
-          }
-          
-          // Load all images with retry logic
-          setExportStatus('Loading images...');
-          const images = [];
-          for (let i = 0; i < playingPodcast.images.length; i++) {
-            setExportProgress(30 + Math.floor((i / playingPodcast.images.length) * 20));
-            setExportStatus(`Loading image ${i+1}/${playingPodcast.images.length}...`);
-            
-            // Add retry logic for image loading
-            await retryOperation(async () => {
-              setExportStatus(`Loading image ${i+1}/${playingPodcast.images.length}... (Attempting)`);
-              
-              return new Promise((resolve, reject) => {
-                const img = new Image();
-                img.crossOrigin = 'anonymous';
-                
-                img.onload = () => {
-                  images.push({
-                    img,
-                    startLineIndex: playingPodcast.images[i].startLineIndex,
-                    endLineIndex: playingPodcast.images[i].endLineIndex,
-                    description: playingPodcast.images[i].description
-                  });
-                  resolve();
-                };
-                
-                img.onerror = (err) => {
-                  console.error(`Error loading image ${i+1}:`, err);
-                  reject(new Error(`Failed to load image ${i+1}`));
-                };
-                
-                img.src = playingPodcast.images[i].imageUrl;
-              });
-            });
-          }
-          
-          // Add audio track to the stream
-          setExportStatus('Processing audio...');
-          setExportProgress(50);
-          
-          // Create an offline audio context for concatenating audio
-          const offlineAudioContext = new OfflineAudioContext({
-            numberOfChannels: 2,
-            length: 44100 * Math.ceil(totalDuration),
-            sampleRate: 44100,
-          });
-          
-          let currentTime = 0;
-          const trackStartTimes = [];
-          
-          // Schedule all audio buffers in sequence
-          for (let i = 0; i < audioBuffers.length; i++) {
-            const source = offlineAudioContext.createBufferSource();
-            source.buffer = audioBuffers[i];
-            source.connect(offlineAudioContext.destination);
-            source.start(currentTime);
-            
-            trackStartTimes.push({
-              trackIndex: i,
-              startTime: currentTime,
-              duration: audioBuffers[i].duration
-            });
-            
-            currentTime += audioBuffers[i].duration;
-          }
-          
-          // Render the offline audio context
-          const renderedBuffer = await offlineAudioContext.startRendering().catch(err => {
-            console.error('Error rendering audio:', err);
-            throw new Error('Failed to render audio for export');
-          });
-          
-          // Connect the rendered buffer to the media stream
-          const source = audioContext.createBufferSource();
-          source.buffer = renderedBuffer;
-          source.connect(audioDestination);
-          
-          // Add the audio track to our stream
-          stream.addTrack(audioDestination.stream.getAudioTracks()[0]);
-          
-          // Setup MediaRecorder with combined streams
-          let mediaRecorder;
-          try {
-            // Try with VP9 codec first
-            mediaRecorder = new MediaRecorder(stream, {
-              mimeType: 'video/webm;codecs=vp9',
-              videoBitsPerSecond: 5000000
-            });
-          } catch (e) {
-            try {
-              // Fall back to VP8
-              mediaRecorder = new MediaRecorder(stream, {
-                mimeType: 'video/webm;codecs=vp8',
-                videoBitsPerSecond: 5000000
-              });
-            } catch (e2) {
-              // Fall back to default
-              mediaRecorder = new MediaRecorder(stream);
-            }
-          }
-          
-          const chunks = [];
-          mediaRecorder.ondataavailable = (e) => {
-            if (e.data.size > 0) {
-              chunks.push(e.data);
-            }
-          };
-          
-          // When recording is complete
-          mediaRecorder.onstop = () => {
-            // Create a blob from the chunks
-            let blob;
-            try {
-              blob = new Blob(chunks, { type: 'video/mp4' });
-            } catch (blobError) {
-              console.error('Error creating blob:', blobError);
-              setExportStatus('Error creating video file. Trying alternative format...');
-              blob = new Blob(chunks, { type: 'video/webm' }); // Fallback format
-            }
-            
-            // Create a download link
-            const url = URL.createObjectURL(blob);
-            const a = document.createElement('a');
-            a.href = url;
-            
-            // Use webm extension if MP4 failed
-            const fileExt = blob.type.includes('mp4') ? 'mp4' : 'webm';
-            a.download = `${playingPodcast.title.replace(/[^a-z0-9]/gi, '_').toLowerCase()}.${fileExt}`;
-            
-            document.body.appendChild(a);
-            a.click();
-            
-            // Clean up
-            setTimeout(() => {
-              document.body.removeChild(a);
-              URL.revokeObjectURL(url);
-              if (videoElement.parentNode) {
-                document.body.removeChild(videoElement);
-              }
-            }, 100);
-            
-            setIsExporting(false);
-            setExportStatus(`Export completed as ${fileExt.toUpperCase()}!`);
-            setExportProgress(100);
-          };
-          
-          // Error handling for MediaRecorder
-          mediaRecorder.onerror = (event) => {
-            console.error('MediaRecorder error:', event);
-            setExportStatus('Error during recording. Please try again.');
-            setIsExporting(false);
-          };
-          
-          // Start recording
-          mediaRecorder.start();
-          source.start();
-          
-          setExportStatus('Rendering video...');
-          setExportProgress(60);
-          
-          // Animation frame function to draw images at the right time
-          let animationFrame;
-          let startTime = null;
-          
-          const drawFrame = (timestamp) => {
-            if (!startTime) startTime = timestamp;
-            const elapsedTime = (timestamp - startTime) / 1000; // in seconds
-            
-            // Find current track based on elapsed time
-            let currentTrack = null;
-            let currentTrackIdx = 0;
-            
-            for (let i = 0; i < trackStartTimes.length; i++) {
-              const track = trackStartTimes[i];
-              if (elapsedTime >= track.startTime && 
-                  elapsedTime < (track.startTime + track.duration)) {
-                currentTrack = track;
-                currentTrackIdx = i;
-                break;
-              }
-              
-              // If we've gone past all tracks, we're done
-              if (i === trackStartTimes.length - 1 && 
-                  elapsedTime >= (track.startTime + track.duration)) {
-                mediaRecorder.stop();
-                cancelAnimationFrame(animationFrame);
-                return;
-              }
-            }
-            
-            // Clear canvas and draw background
-            ctx.fillStyle = '#121212';
-            ctx.fillRect(0, 0, canvas.width, canvas.height);
-            
-            // Draw current image based on the current track
-            if (currentTrack) {
-              // Find the image that corresponds to the current track
-              const relevantImage = images.find(img => 
-                currentTrackIdx >= img.startLineIndex && currentTrackIdx <= img.endLineIndex
-              );
-              
-              if (relevantImage) {
-                try {
-                  // Draw the image centered
-                  const imgAspect = relevantImage.img.width / relevantImage.img.height;
-                  const canvasAspect = canvas.width / canvas.height;
-                  
-                  let drawWidth, drawHeight, drawX, drawY;
-                  
-                  if (imgAspect > canvasAspect) {
-                    // Image is wider than canvas
-                    drawHeight = canvas.height;
-                    drawWidth = canvas.height * imgAspect;
-                    drawX = (canvas.width - drawWidth) / 2;
-                    drawY = 0;
-                  } else {
-                    // Image is taller than canvas
-                    drawWidth = canvas.width;
-                    drawHeight = canvas.width / imgAspect;
-                    drawX = 0;
-                    drawY = (canvas.height - drawHeight) / 2;
-                  }
-                  
-                  ctx.drawImage(relevantImage.img, drawX, drawY, drawWidth, drawHeight);
-                  
-                  // Draw podcast title
-                  ctx.fillStyle = 'rgba(0, 0, 0, 0.7)';
-                  ctx.fillRect(0, 20, canvas.width, 60);
-                  
-                  ctx.font = 'bold 32px "Segoe UI", Tahoma, Geneva, Verdana, sans-serif';
-                  ctx.fillStyle = '#1DB954';
-                  ctx.textAlign = 'center';
-                  ctx.fillText(playingPodcast.title, canvas.width / 2, 60);
-                  
-                  // Draw current speaker and text at the bottom
-                  const line = playingPodcast.script[currentTrackIdx];
-                  const speakerName = line.speaker === 'host' ? 
-                    playingPodcast.host.name : playingPodcast.guest.name;
-                  
-                  // Background for text
-                  ctx.fillStyle = 'rgba(0, 0, 0, 0.7)';
-                  ctx.fillRect(0, canvas.height - 100, canvas.width, 100);
-                  
-                  // Speaker name
-                  ctx.font = 'bold 24px "Segoe UI", Tahoma, Geneva, Verdana, sans-serif';
-                  ctx.fillStyle = line.speaker === 'host' ? '#1DB954' : '#E91E63';
-                  ctx.textAlign = 'left';
-                  ctx.fillText(`${speakerName}:`, 30, canvas.height - 60);
-                  
-                  // Speaker text
-                  ctx.font = '20px "Segoe UI", Tahoma, Geneva, Verdana, sans-serif';
-                  ctx.fillStyle = '#FFFFFF';
-                  
-                  // Wrap text
-                  const wrapText = (text, x, y, maxWidth, lineHeight) => {
-                    const words = text.split(' ');
-                    let line = '';
-                    let testLine = '';
-                    let lineCount = 0;
-                    
-                    for (let n = 0; n < words.length; n++) {
-                      testLine = line + words[n] + ' ';
-                      const metrics = ctx.measureText(testLine);
-                      const testWidth = metrics.width;
-                      
-                      if (testWidth > maxWidth && n > 0) {
-                        ctx.fillText(line, x, y + (lineCount * lineHeight));
-                        line = words[n] + ' ';
-                        lineCount++;
-                      } else {
-                        line = testLine;
-                      }
-                    }
-                    
-                    ctx.fillText(line, x, y + (lineCount * lineHeight));
-                  };
-                  
-                  wrapText(line.text, 30, canvas.height - 30, canvas.width - 60, 25);
-                } catch (drawError) {
-                  console.error('Error drawing frame:', drawError);
-                  // Draw error message on canvas
-                  ctx.fillStyle = '#FF0000';
-                  ctx.font = 'bold 24px "Segoe UI", Tahoma, Geneva, Verdana, sans-serif';
-                  ctx.textAlign = 'center';
-                  ctx.fillText('Error rendering frame', canvas.width / 2, canvas.height / 2);
-                }
-              }
-            }
-            
-            // Update export progress
-            setExportProgress(60 + Math.floor((elapsedTime / totalDuration) * 40));
-            
-            // Continue animation
-            animationFrame = requestAnimationFrame(drawFrame);
-          };
-          
-          // Start animation
-          animationFrame = requestAnimationFrame(drawFrame);
-          
-        } catch (error) {
-          console.error('Error creating MP4:', error);
-          setExportStatus(`Error creating MP4: ${error.message}`);
-          setIsExporting(false);
-          
-          // Provide a fallback option to download individual files
-          if (confirm('Error creating video file. Would you like to download the audio files instead?')) {
-            // Create a zip of audio files (if JSZip is available)
-            if (window.JSZip) {
-              try {
-                const JSZip = window.JSZip;
-                const zip = new JSZip();
-                
-                // Add audio files
-                for (let i = 0; i < playingPodcast.tracks.length; i++) {
-                  zip.file(`track_${i+1}.wav`, fetch(playingPodcast.tracks[i].audioUrl).then(res => res.blob()));
-                }
-                
-                // Add a simple HTML player
-                const playerHTML = `<!DOCTYPE html>
-                <html>
-                <head>
-                  <title>${playingPodcast.title} - Podcast Player</title>
-                  <style>
-                    body { font-family: sans-serif; max-width: 800px; margin: 0 auto; padding: 20px; }
-                    .track { margin-bottom: 15px; padding: 10px; background: #f0f0f0; border-radius: 5px; }
-                    .host { color: #1DB954; font-weight: bold; }
-                    .guest { color: #E91E63; font-weight: bold; }
-                  </style>
-                </head>
-                <body>
-                  <h1>${playingPodcast.title}</h1>
-                  <p>${playingPodcast.description}</p>
-                  ${playingPodcast.tracks.map((track, i) => `
-                    <div class="track">
-                      <p><span class="${track.speaker}">${track.speaker === 'host' ? playingPodcast.host.name : playingPodcast.guest.name}:</span> ${track.text}</p>
-                      <audio controls src="track_${i+1}.wav"></audio>
-                    </div>
-                  `).join('')}
-                </body>
-                </html>`;
-                
-                zip.file('player.html', playerHTML);
-                
-                // Add a transcript text file
-                const transcript = playingPodcast.script.map(line => 
-                  `${line.speaker === 'host' ? playingPodcast.host.name : playingPodcast.guest.name}: ${line.text}`
-                ).join('\n\n');
-                
-                zip.file('transcript.txt', transcript);
-                
-                // Generate the zip file
-                zip.generateAsync({type: 'blob'}).then(content => {
-                  // Create download link
-                  const a = document.createElement('a');
-                  a.href = URL.createObjectURL(content);
-                  a.download = `${playingPodcast.title.replace(/[^a-z0-9]/gi, '_').toLowerCase()}_podcast.zip`;
-                  document.body.appendChild(a);
-                  a.click();
-                  document.body.removeChild(a);
-                  URL.revokeObjectURL(a.href);
-                  
-                  setExportStatus('Audio files downloaded as ZIP');
-                });
-              } catch (zipError) {
-                console.error('Error creating ZIP:', zipError);
-                setExportStatus('Error creating ZIP file');
-              }
-            } else {
-              // Just download the first audio file if JSZip is not available
-              const a = document.createElement('a');
-              a.href = playingPodcast.tracks[0].audioUrl;
-              a.download = `${playingPodcast.title.replace(/[^a-z0-9]/gi, '_').toLowerCase()}_sample.wav`;
-              document.body.appendChild(a);
-              a.click();
-              document.body.removeChild(a);
-              
-              setExportStatus('Sample audio file downloaded');
-            }
-          }
-        }
-      };
-      
       return (
         <div className="container">
           <header>
@@ -1568,6 +1160,28 @@
                   </div>
                 </div>
                 
+                {/* Speaker avatars */}
+                {playingPodcast.speakerAvatars && (
+                  <div className="avatars-container">
+                    <div>
+                      <img 
+                        src={playingPodcast.speakerAvatars.host} 
+                        alt={`${playingPodcast.host.name}`}
+                        className={`speaker-avatar ${playingPodcast.script[currentTrackIndex]?.speaker === 'host' ? 'active' : ''}`}
+                      />
+                      <div className="speaker-name host-name">{playingPodcast.host.name}</div>
+                    </div>
+                    <div>
+                      <img 
+                        src={playingPodcast.speakerAvatars.guest} 
+                        alt={`${playingPodcast.guest.name}`}
+                        className={`speaker-avatar ${playingPodcast.script[currentTrackIndex]?.speaker === 'guest' ? 'active' : ''}`}
+                      />
+                      <div className="speaker-name guest-name">{playingPodcast.guest.name}</div>
+                    </div>
+                  </div>
+                )}
+                
                 {/* Rearranged player layout */}
                 <div className="player-layout">
                   {/* Main content with slideshow */}
@@ -1615,21 +1229,6 @@
                         {showImageCaption ? 'Hide Caption' : 'Show Caption'}
                       </button>
                     </div>
-                    
-                    {/* Download as MP4 button */}
-                    <button 
-                      className="download-button"
-                      onClick={downloadPodcastAsMP4}
-                      disabled={isExporting || !playingPodcast}
-                    >
-                      {isExporting ? 'Exporting...' : 'Download as MP4'}
-                    </button>
-                    
-                    {/* Export progress bar */}
-                    <div className="export-progress" style={{ display: isExporting ? 'block' : 'none' }}>
-                      <div className="export-progress-bar" style={{ width: `${exportProgress}%` }}></div>
-                    </div>
-                    <div className="export-status">{exportStatus}</div>
                   </div>
                   
                   {/* Script panel */}
