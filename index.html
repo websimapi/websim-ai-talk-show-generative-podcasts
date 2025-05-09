@@ -414,7 +414,7 @@
         if (playingPodcast && scriptContainerRef.current) {
           const activeElement = scriptContainerRef.current.querySelector('.now-playing');
           if (activeElement) {
-            activeElement.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            activeElement.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'nearest' });
           }
         }
       }, [currentTrackIndex, playingPodcast]);
@@ -571,13 +571,14 @@
         setStatus('Generating host avatar...');
         
         // Generate host avatar with retry
-        const hostAvatarDescription = `Portrait of ${host.name}, ${host.description}. Professional podcast host style. White background for transparency.`;
+        const hostAvatarDescription = `Portrait of ${host.name}, ${host.description}. Professional podcast host style, minimalist design, studio lighting. Solid white background.`;
         
         const hostAvatar = await retryOperation(async () => {
           setStatus('Generating host avatar... (Attempting)');
           return websim.imageGen({
             prompt: hostAvatarDescription,
-            aspect_ratio: "1:1"
+            aspect_ratio: "1:1",
+            remove_background: true
           });
         });
         
@@ -586,13 +587,14 @@
         setStatus('Generating guest avatar...');
         
         // Generate guest avatar with retry
-        const guestAvatarDescription = `Portrait of ${guest.name}, ${guest.description}. Professional podcast guest style. White background for transparency.`;
+        const guestAvatarDescription = `Portrait of ${guest.name}, ${guest.description}. Professional podcast guest style, minimalist design, studio lighting. Solid white background.`;
         
         const guestAvatar = await retryOperation(async () => {
           setStatus('Generating guest avatar... (Attempting)');
           return websim.imageGen({
             prompt: guestAvatarDescription,
-            aspect_ratio: "1:1"
+            aspect_ratio: "1:1",
+            remove_background: true
           });
         });
         
