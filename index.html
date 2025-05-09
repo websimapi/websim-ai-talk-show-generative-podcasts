@@ -1,0 +1,720 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>AI Talk Show: Generative Podcasts</title>
+  <style>
+    body {
+      font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+      background: #121212;
+      color: #ffffff;
+      margin: 0;
+      padding: 20px;
+      line-height: 1.6;
+    }
+    .container {
+      max-width: 1000px;
+      margin: 0 auto;
+      padding: 20px;
+    }
+    header {
+      text-align: center;
+      margin-bottom: 30px;
+    }
+    h1 {
+      color: #1DB954;
+      margin-bottom: 10px;
+    }
+    .podcast-controls {
+      background: #282828;
+      padding: 20px;
+      border-radius: 10px;
+      margin-bottom: 20px;
+    }
+    input, button, textarea {
+      width: 100%;
+      padding: 12px;
+      margin-bottom: 10px;
+      border-radius: 5px;
+      border: none;
+      background: #3E3E3E;
+      color: #ffffff;
+      font-size: 16px;
+    }
+    button {
+      background: #1DB954;
+      font-weight: bold;
+      cursor: pointer;
+      transition: background 0.3s;
+    }
+    button:hover {
+      background: #1ed760;
+    }
+    button:disabled {
+      background: #666;
+      cursor: not-allowed;
+    }
+    .podcast-display {
+      background: #282828;
+      padding: 20px;
+      border-radius: 10px;
+      margin-bottom: 20px;
+      min-height: 300px;
+    }
+    .script-container {
+      max-height: 300px;
+      overflow-y: auto;
+      padding: 10px;
+      background: #3E3E3E;
+      border-radius: 5px;
+      margin-top: 15px;
+    }
+    .podcasts-list {
+      background: #282828;
+      padding: 20px;
+      border-radius: 10px;
+    }
+    .podcast-entry {
+      background: #3E3E3E;
+      padding: 15px;
+      margin-bottom: 10px;
+      border-radius: 5px;
+      cursor: pointer;
+      transition: background 0.3s;
+    }
+    .podcast-entry:hover {
+      background: #4E4E4E;
+    }
+    .now-playing {
+      border-left: 4px solid #1DB954;
+    }
+    .host {
+      color: #1DB954;
+      font-weight: bold;
+    }
+    .guest {
+      color: #E91E63;
+      font-weight: bold;
+    }
+    .status {
+      font-style: italic;
+      color: #ccc;
+      text-align: center;
+      margin: 10px 0;
+    }
+    .player-controls {
+      display: flex;
+      justify-content: center;
+      gap: 10px;
+      margin-top: 15px;
+    }
+    .player-controls button {
+      width: auto;
+      padding: 8px 15px;
+    }
+    .script-line {
+      margin-bottom: 15px;
+      padding: 8px;
+      border-radius: 5px;
+      background: rgba(255,255,255,0.05);
+    }
+    .connected-users {
+      position: fixed;
+      top: 20px;
+      right: 20px;
+      background: #282828;
+      padding: 10px;
+      border-radius: 5px;
+      max-width: 200px;
+    }
+  </style>
+  <script src="https://cdn.jsdelivr.net/npm/react@18/umd/react.development.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/react-dom@18/umd/react-dom.development.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@babel/standalone/babel.min.js"></script>
+</head>
+<body>
+  <div id="app"></div>
+
+  <script type="text/babel">
+    const { useState, useEffect, useRef } = React;
+    
+    // Podcast types
+    const PODCAST_TYPE = 'podcast_v1';
+    const PODCAST_TRACK_TYPE = 'podcast_track_v1';
+    
+    function App() {
+      const [room, setRoom] = useState(null);
+      const [topic, setTopic] = useState('');
+      const [isGenerating, setIsGenerating] = useState(false);
+      const [generatingUser, setGeneratingUser] = useState(null);
+      const [currentScript, setCurrentScript] = useState(null);
+      const [playingPodcast, setPlayingPodcast] = useState(null);
+      const [currentTrackIndex, setCurrentTrackIndex] = useState(0);
+      const [podcasts, setPodcasts] = useState([]);
+      const [status, setStatus] = useState('Ready to generate a podcast');
+      const [isPlaying, setIsPlaying] = useState(false);
+      const [currentUser, setCurrentUser] = useState(null);
+      const [users, setUsers] = useState({});
+      
+      const audioRef = useRef(new Audio());
+      
+      // Initialize WebsimSocket and load existing podcasts
+      useEffect(() => {
+        const newRoom = new WebsimSocket();
+        setRoom(newRoom);
+        
+        newRoom.initialize().then(() => {
+          setCurrentUser(newRoom.peers[newRoom.clientId]);
+          setUsers(newRoom.peers);
+          
+          // Subscribe to presence updates to track who's generating
+          newRoom.subscribePresence((presence) => {
+            const generatingUserEntry = Object.entries(presence).find(([_, data]) => data.isGenerating);
+            if (generatingUserEntry) {
+              const [clientId, data] = generatingUserEntry;
+              setGeneratingUser({
+                clientId,
+                username: newRoom.peers[clientId]?.username,
+                progress: data.progress || 0,
+                topic: data.topic || ''
+              });
+              setIsGenerating(true);
+            } else {
+              setGeneratingUser(null);
+              setIsGenerating(false);
+            }
+            
+            // Check for playback status
+            const playbackEntry = Object.entries(presence).find(([_, data]) => data.isPlaying);
+            if (playbackEntry) {
+              const [clientId, data] = playbackEntry;
+              if (data.podcastId && data.trackIndex !== undefined) {
+                handlePlayRequest(data.podcastId, data.trackIndex);
+              }
+            }
+          });
+        });
+        
+        // Clean up audio on unmount
+        return () => {
+          audioRef.current.pause();
+          audioRef.current.src = '';
+        };
+      }, []);
+      
+      // Load podcasts from database
+      useEffect(() => {
+        if (!room) return;
+        
+        // Subscribe to podcasts collection
+        const unsubscribe = room.collection(PODCAST_TYPE).subscribe((latestPodcasts) => {
+          setPodcasts(latestPodcasts.sort((a, b) => new Date(b.created_at) - new Date(a.created_at)));
+        });
+        
+        return () => unsubscribe();
+      }, [room]);
+      
+      // Auto-generate podcast if no activity for 5 minutes
+      useEffect(() => {
+        if (!room || isGenerating || podcasts.length === 0) return;
+        
+        const timer = setTimeout(() => {
+          autoGeneratePodcast();
+        }, 5 * 60 * 1000); // 5 minutes
+        
+        return () => clearTimeout(timer);
+      }, [room, isGenerating, podcasts]);
+      
+      // Handle audio playback
+      useEffect(() => {
+        if (!playingPodcast) return;
+        
+        const audio = audioRef.current;
+        
+        const handleEnded = () => {
+          if (currentTrackIndex < playingPodcast.tracks.length - 1) {
+            setCurrentTrackIndex(prev => prev + 1);
+          } else {
+            setIsPlaying(false);
+            setPlayingPodcast(null);
+            setCurrentTrackIndex(0);
+            
+            // Update presence to remove playback status
+            if (room) {
+              room.updatePresence({
+                isPlaying: false,
+                podcastId: null,
+                trackIndex: null
+              });
+            }
+          }
+        };
+        
+        audio.addEventListener('ended', handleEnded);
+        
+        return () => {
+          audio.removeEventListener('ended', handleEnded);
+        };
+      }, [playingPodcast, currentTrackIndex]);
+      
+      // Play the current track when trackIndex changes
+      useEffect(() => {
+        if (playingPodcast && playingPodcast.tracks.length > 0) {
+          const audio = audioRef.current;
+          audio.src = playingPodcast.tracks[currentTrackIndex].audioUrl;
+          audio.play();
+          setIsPlaying(true);
+          
+          // Broadcast what we're playing
+          if (room) {
+            room.updatePresence({
+              isPlaying: true,
+              podcastId: playingPodcast.id,
+              trackIndex: currentTrackIndex
+            });
+          }
+        }
+      }, [playingPodcast, currentTrackIndex]);
+      
+      // Generate a podcast
+      const generatePodcast = async () => {
+        if (!room || !topic.trim() || isGenerating) return;
+        
+        try {
+          // Mark as generating
+          setIsGenerating(true);
+          room.updatePresence({
+            isGenerating: true,
+            progress: 0,
+            topic: topic
+          });
+          
+          setStatus('Generating script...');
+          setCurrentScript(null);
+          
+          // Generate script with AI
+          const scriptCompletion = await websim.chat.completions.create({
+            messages: [
+              {
+                role: "system",
+                content: `You are an AI podcast script generator. Create an engaging podcast script on the topic: "${topic}".
+                
+                The podcast should have two characters:
+                1. Host - The main podcast host
+                2. Guest - An expert or interesting personality
+                
+                Format your response as valid JSON with the following structure:
+                {
+                  "title": "Podcast Title",
+                  "description": "Brief description of the podcast",
+                  "host": {
+                    "name": "Host Name",
+                    "description": "Brief description of the host"
+                  },
+                  "guest": {
+                    "name": "Guest Name",
+                    "description": "Brief description of the guest and their expertise"
+                  },
+                  "script": [
+                    {"speaker": "host", "text": "Welcome to the show!"},
+                    {"speaker": "guest", "text": "Thanks for having me."},
+                    ...more lines of dialogue (15-20 total)
+                  ]
+                }
+                
+                Make the conversation natural, educational and entertaining. Include some humor, facts, and good questions.`
+              }
+            ],
+            json: true
+          });
+          
+          const scriptData = JSON.parse(scriptCompletion.content);
+          setCurrentScript(scriptData);
+          
+          room.updatePresence({
+            isGenerating: true,
+            progress: 10,
+            topic: topic
+          });
+          
+          setStatus('Generating voice for host...');
+          
+          // Generate TTS for each dialogue line
+          const tracks = [];
+          let progressIncrement = 80 / scriptData.script.length;
+          
+          // Generate a host voice
+          const hostVoice = "en-male";
+          const guestVoice = "en-female";
+          
+          for (let i = 0; i < scriptData.script.length; i++) {
+            const line = scriptData.script[i];
+            const voice = line.speaker === 'host' ? hostVoice : guestVoice;
+            
+            setStatus(`Generating voice for ${line.speaker} (${i+1}/${scriptData.script.length})...`);
+            
+            const ttsResult = await websim.textToSpeech({
+              text: line.text,
+              voice: voice
+            });
+            
+            tracks.push({
+              speaker: line.speaker,
+              text: line.text,
+              audioUrl: ttsResult.url
+            });
+            
+            room.updatePresence({
+              isGenerating: true,
+              progress: 10 + (i + 1) * progressIncrement,
+              topic: topic
+            });
+          }
+          
+          setStatus('Saving podcast...');
+          
+          // Save podcast to database
+          const podcastData = {
+            title: scriptData.title,
+            description: scriptData.description,
+            topic: topic,
+            host: scriptData.host,
+            guest: scriptData.guest,
+            script: scriptData.script,
+            tracks: tracks
+          };
+          
+          const savedPodcast = await room.collection(PODCAST_TYPE).create(podcastData);
+          
+          setStatus('Podcast generated successfully!');
+          
+          // Start playing the podcast
+          handlePlayPodcast(savedPodcast);
+          
+          // Clear generation state
+          room.updatePresence({
+            isGenerating: false
+          });
+          
+          setIsGenerating(false);
+          setTopic('');
+          
+        } catch (error) {
+          console.error('Error generating podcast:', error);
+          setStatus('Error generating podcast. Please try again.');
+          room.updatePresence({
+            isGenerating: false
+          });
+          setIsGenerating(false);
+        }
+      };
+      
+      // Auto-generate a podcast
+      const autoGeneratePodcast = async () => {
+        if (!room || isGenerating) return;
+        
+        try {
+          // Mark as generating
+          setIsGenerating(true);
+          room.updatePresence({
+            isGenerating: true,
+            progress: 0,
+            topic: "Auto-generated podcast"
+          });
+          
+          setStatus('Auto-generating podcast...');
+          
+          // Generate a topic based on existing podcasts
+          let topicPrompt = "Generate a new and interesting podcast topic.";
+          
+          if (podcasts.length > 0) {
+            topicPrompt = `Based on the following existing podcasts, generate a new related topic that would be interesting to the audience:
+            ${podcasts.slice(0, 3).map(p => `- ${p.title}: ${p.description}`).join('\n')}`;
+          }
+          
+          const topicCompletion = await websim.chat.completions.create({
+            messages: [
+              {
+                role: "system",
+                content: topicPrompt
+              }
+            ]
+          });
+          
+          const autoTopic = topicCompletion.content;
+          setTopic(autoTopic);
+          
+          // Now generate the podcast with this topic
+          room.updatePresence({
+            isGenerating: true,
+            progress: 5,
+            topic: autoTopic
+          });
+          
+          // Continue with the same generation process as manual
+          setStatus('Generating script...');
+          
+          const scriptCompletion = await websim.chat.completions.create({
+            messages: [
+              {
+                role: "system",
+                content: `You are an AI podcast script generator. Create an engaging podcast script on the topic: "${autoTopic}".
+                
+                The podcast should have two characters:
+                1. Host - The main podcast host
+                2. Guest - An expert or interesting personality
+                
+                Format your response as valid JSON with the following structure:
+                {
+                  "title": "Podcast Title",
+                  "description": "Brief description of the podcast",
+                  "host": {
+                    "name": "Host Name",
+                    "description": "Brief description of the host"
+                  },
+                  "guest": {
+                    "name": "Guest Name",
+                    "description": "Brief description of the guest and their expertise"
+                  },
+                  "script": [
+                    {"speaker": "host", "text": "Welcome to the show!"},
+                    {"speaker": "guest", "text": "Thanks for having me."},
+                    ...more lines of dialogue (15-20 total)
+                  ]
+                }
+                
+                Make the conversation natural, educational and entertaining. Include some humor, facts, and good questions.`
+              }
+            ],
+            json: true
+          });
+          
+          // Continue with the same process as manual generation
+          const scriptData = JSON.parse(scriptCompletion.content);
+          setCurrentScript(scriptData);
+          
+          // Continue with TTS generation and saving...
+          // (same code as in generatePodcast)
+          
+          room.updatePresence({
+            isGenerating: true,
+            progress: 10,
+            topic: autoTopic
+          });
+          
+          setStatus('Generating voice for host...');
+          
+          // Generate TTS for each dialogue line
+          const tracks = [];
+          let progressIncrement = 80 / scriptData.script.length;
+          
+          // Generate a host voice
+          const hostVoice = "en-male";
+          const guestVoice = "en-female";
+          
+          for (let i = 0; i < scriptData.script.length; i++) {
+            const line = scriptData.script[i];
+            const voice = line.speaker === 'host' ? hostVoice : guestVoice;
+            
+            setStatus(`Generating voice for ${line.speaker} (${i+1}/${scriptData.script.length})...`);
+            
+            const ttsResult = await websim.textToSpeech({
+              text: line.text,
+              voice: voice
+            });
+            
+            tracks.push({
+              speaker: line.speaker,
+              text: line.text,
+              audioUrl: ttsResult.url
+            });
+            
+            room.updatePresence({
+              isGenerating: true,
+              progress: 10 + (i + 1) * progressIncrement,
+              topic: autoTopic
+            });
+          }
+          
+          setStatus('Saving podcast...');
+          
+          // Save podcast to database
+          const podcastData = {
+            title: scriptData.title,
+            description: scriptData.description,
+            topic: autoTopic,
+            host: scriptData.host,
+            guest: scriptData.guest,
+            script: scriptData.script,
+            tracks: tracks
+          };
+          
+          const savedPodcast = await room.collection(PODCAST_TYPE).create(podcastData);
+          
+          setStatus('Podcast generated successfully!');
+          
+          // Start playing the podcast
+          handlePlayPodcast(savedPodcast);
+          
+          // Clear generation state
+          room.updatePresence({
+            isGenerating: false
+          });
+          
+          setIsGenerating(false);
+          setTopic('');
+          
+        } catch (error) {
+          console.error('Error auto-generating podcast:', error);
+          setStatus('Error generating podcast. Please try again.');
+          room.updatePresence({
+            isGenerating: false
+          });
+          setIsGenerating(false);
+        }
+      };
+      
+      // Play a podcast
+      const handlePlayPodcast = (podcast) => {
+        setPlayingPodcast(podcast);
+        setCurrentTrackIndex(0);
+        setIsPlaying(true);
+      };
+      
+      // Handle play request from another user
+      const handlePlayRequest = (podcastId, trackIndex) => {
+        const podcast = podcasts.find(p => p.id === podcastId);
+        if (podcast) {
+          setPlayingPodcast(podcast);
+          setCurrentTrackIndex(trackIndex);
+          setIsPlaying(true);
+        }
+      };
+      
+      // Pause/resume playback
+      const togglePlayback = () => {
+        if (isPlaying) {
+          audioRef.current.pause();
+          setIsPlaying(false);
+          if (room) {
+            room.updatePresence({
+              isPlaying: false
+            });
+          }
+        } else {
+          audioRef.current.play();
+          setIsPlaying(true);
+          if (room) {
+            room.updatePresence({
+              isPlaying: true,
+              podcastId: playingPodcast.id,
+              trackIndex: currentTrackIndex
+            });
+          }
+        }
+      };
+      
+      return (
+        <div className="container">
+          <header>
+            <h1>AI Talk Show</h1>
+            <p>Generate and listen to AI-powered podcasts with your friends</p>
+          </header>
+          
+          <div className="podcast-controls">
+            <h2>Create a New Podcast</h2>
+            <input
+              type="text"
+              placeholder="Enter a podcast topic or theme..."
+              value={topic}
+              onChange={(e) => setTopic(e.target.value)}
+              disabled={isGenerating}
+            />
+            <button 
+              onClick={generatePodcast} 
+              disabled={isGenerating || !topic.trim()}
+            >
+              {isGenerating ? 'Generating...' : 'Generate Podcast'}
+            </button>
+            {generatingUser && generatingUser.clientId !== room?.clientId && (
+              <div className="status">
+                {generatingUser.username} is currently generating a podcast on: "{generatingUser.topic}"
+                <div style={{ width: '100%', height: '10px', background: '#3E3E3E', borderRadius: '5px', marginTop: '5px' }}>
+                  <div style={{ width: `${generatingUser.progress}%`, height: '100%', background: '#1DB954', borderRadius: '5px' }}></div>
+                </div>
+              </div>
+            )}
+            <div className="status">{status}</div>
+          </div>
+          
+          <div className="podcast-display">
+            <h2>Now Playing</h2>
+            {playingPodcast ? (
+              <div>
+                <h3>{playingPodcast.title}</h3>
+                <p>{playingPodcast.description}</p>
+                <div>
+                  <p><span className="host">{playingPodcast.host.name}</span>: {playingPodcast.host.description}</p>
+                  <p><span className="guest">{playingPodcast.guest.name}</span>: {playingPodcast.guest.description}</p>
+                </div>
+                
+                <div className="script-container">
+                  {playingPodcast.script.map((line, index) => (
+                    <div 
+                      key={index} 
+                      className={`script-line ${index === currentTrackIndex ? 'now-playing' : ''}`}
+                    >
+                      <span className={line.speaker === 'host' ? 'host' : 'guest'}>
+                        {line.speaker === 'host' ? playingPodcast.host.name : playingPodcast.guest.name}:
+                      </span> {line.text}
+                    </div>
+                  ))}
+                </div>
+                
+                <div className="player-controls">
+                  <button onClick={togglePlayback}>
+                    {isPlaying ? 'Pause' : 'Play'}
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <p className="status">No podcast currently playing. Generate one or select from the list below.</p>
+            )}
+          </div>
+          
+          <div className="podcasts-list">
+            <h2>Podcast Library</h2>
+            {podcasts.length === 0 ? (
+              <p className="status">No podcasts have been generated yet. Be the first!</p>
+            ) : (
+              podcasts.map(podcast => (
+                <div 
+                  key={podcast.id} 
+                  className={`podcast-entry ${playingPodcast?.id === podcast.id ? 'now-playing' : ''}`}
+                  onClick={() => handlePlayPodcast(podcast)}
+                >
+                  <h3>{podcast.title}</h3>
+                  <p>{podcast.description}</p>
+                  <small>Created by: {podcast.username}</small>
+                </div>
+              ))
+            )}
+          </div>
+          
+          <div className="connected-users">
+            <h3>Connected Users</h3>
+            {Object.values(users).map(user => (
+              <div key={user.id}>{user.username}</div>
+            ))}
+          </div>
+        </div>
+      );
+    }
+    
+    ReactDOM.render(<App />, document.getElementById('app'));
+  </script>
+<script defer src="https://static.cloudflareinsights.com/beacon.min.js/v8c78df7c7c0f484497ecbca7046644da1771523124516" integrity="sha512-8DS7rgIrAmghBFwoOTujcf6D9rXvH8xm8JQ1Ja01h9QX8EzXldiszufYa4IFfKdLUKTTrnSFXLDkUEOTrZQ8Qg==" data-cf-beacon='{"version":"2024.11.0","token":"4c6229722a6346bc8eb5cb0e5eae5d41","server_timing":{"name":{"cfCacheStatus":true,"cfEdge":true,"cfExtPri":true,"cfL4":true,"cfOrigin":true,"cfSpeedBrain":true},"location_startswith":null}}' crossorigin="anonymous"></script>
+</body>
+</html>
+
