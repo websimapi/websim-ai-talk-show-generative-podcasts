@@ -483,6 +483,38 @@
       margin-right: 5px;
       margin-top: 5px;
     }
+    
+    /* New styles for sorting dropdown */
+    .filter-controls {
+      display: flex;
+      gap: 10px;
+      margin-bottom: 15px;
+    }
+    
+    .filter-controls > * {
+      margin-bottom: 0;
+    }
+    
+    .filter-controls select {
+      flex: 1;
+    }
+    
+    .filter-controls input {
+      flex: 2;
+    }
+    
+    .sort-indicator {
+      margin-left: 5px;
+      font-size: 12px;
+    }
+    
+    .sort-indicator.asc:after {
+      content: "↑";
+    }
+    
+    .sort-indicator.desc:after {
+      content: "↓";
+    }
   </style>
   <script src="https://cdn.jsdelivr.net/npm/react@18/umd/react.development.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/react-dom@18/umd/react-dom.development.js"></script>
@@ -522,88 +554,6 @@
       throw lastError;
     };
     
-    // Helper function to sanitize and parse JSON from LLM responses
-    const extractAndParseJSON = (jsonContent) => {
-      // First, try parsing as-is
-      try {
-        return JSON.parse(jsonContent);
-      } catch (e) {
-        console.log("Initial JSON parse failed, attempting to fix format...");
-        
-        // Try removing markdown code blocks
-        if (jsonContent.includes('```')) {
-          const cleanedContent = jsonContent.replace(/```json\s*/g, '').replace(/```\s*$/g, '').trim();
-          try {
-            return JSON.parse(cleanedContent);
-          } catch (e) {
-            console.log("Failed to parse after removing code blocks");
-          }
-        }
-        
-        // Try to extract JSON object using regex
-        try {
-          const jsonRegex = /\{[\s\S]*\}/;
-          const match = jsonContent.match(jsonRegex);
-          if (match) {
-            return JSON.parse(match[0]);
-          }
-        } catch (e) {
-          console.log("Failed to extract JSON with regex");
-        }
-        
-        // Try to fix common JSON formatting issues
-        try {
-          // Replace single quotes with double quotes
-          const fixedQuotes = jsonContent.replace(/'/g, '"');
-          return JSON.parse(fixedQuotes);
-        } catch (e) {
-          console.log("Failed to fix quotes");
-        }
-        
-        try {
-          // Try to handle unescaped quotes in strings
-          const fixedContent = jsonContent.replace(/:\s*"([^"]*)"/g, function(match, p1) {
-            return ': "' + p1.replace(/"/g, '\\"') + '"';
-          });
-          return JSON.parse(fixedContent);
-        } catch (e) {
-          console.log("Failed to fix unescaped quotes");
-        }
-        
-        throw new Error("Could not parse JSON after multiple recovery attempts");
-      }
-    };
-    
-    // Function to select diverse voices for podcast speakers
-    const selectDiverseVoices = () => {
-      // Available language codes
-      const languages = [
-        "en", "es", "fr", "de", "it", "pt", "pl", "tr", 
-        "ru", "nl", "cs", "ar", "zh", "hu", "ko", "hi"
-      ];
-      
-      // Randomly select two different languages for the speakers
-      let hostLang = languages[Math.floor(Math.random() * languages.length)];
-      let guestLang;
-      
-      do {
-        guestLang = languages[Math.floor(Math.random() * languages.length)];
-      } while (guestLang === hostLang);
-      
-      // Return voice codes
-      return {
-        hostVoice: `${hostLang}-male`,
-        guestVoice: `${guestLang}-female`
-      };
-    };
-    
-    // Function to generate tags from podcast metadata
-    const generateTags = (title, description, topic) => {
-      // Implement your tag generation logic here
-      // For now, just return an empty array
-      return [];
-    };
-    
     function App() {
       const [room, setRoom] = useState(null);
       const [topic, setTopic] = useState('');
@@ -622,10 +572,12 @@
       const [showImageCaption, setShowImageCaption] = useState(true);
       const [generationId, setGenerationId] = useState(null);
       
-      // New state for search and filtering
+      // New state for search, filtering, and sorting
       const [activeTab, setActiveTab] = useState('all');
       const [searchQuery, setSearchQuery] = useState('');
       const [filterType, setFilterType] = useState('title');
+      const [sortBy, setSortBy] = useState('upvotes'); // Default sort by upvotes
+      const [sortDirection, setSortDirection] = useState('desc'); // Default descending (most upvotes first)
       
       const audioRef = useRef(new Audio());
       const scriptContainerRef = useRef(null);
@@ -930,9 +882,7 @@
                     ]
                   }
                   
-                  Make the conversation natural, educational and entertaining. Include some humor, facts, and good questions.
-                  
-                  IMPORTANT: Ensure you return ONLY valid JSON. Do not include any explanatory text outside the JSON object. Do not use markdown formatting or code block syntax.`
+                  Make the conversation natural, educational and entertaining. Include some humor, facts, and good questions.`
                 }
               ],
               json: true
@@ -940,9 +890,12 @@
           });
           
           let jsonContent = scriptCompletion.content;
+          if (jsonContent.includes('```')) {
+            jsonContent = jsonContent.replace(/```json\s*/g, '').replace(/```\s*$/g, '').trim();
+          }
           
           try {
-            const scriptData = extractAndParseJSON(jsonContent);
+            const scriptData = JSON.parse(jsonContent);
             setCurrentScript(scriptData);
             
             room.updatePresence({
@@ -980,8 +933,8 @@
             const tracks = [];
             let progressIncrement = 60 / scriptData.script.length;
             
-            // Select diverse voices for the speakers
-            const { hostVoice, guestVoice } = selectDiverseVoices();
+            const hostVoice = "en-male";
+            const guestVoice = "en-female";
             
             for (let i = 0; i < scriptData.script.length; i++) {
               const line = scriptData.script[i];
@@ -1022,11 +975,7 @@
               tracks: tracks,
               images: images,
               speakerAvatars: speakerAvatars,
-              tags: generateTags(scriptData.title, scriptData.description, topic),
-              voiceInfo: {
-                hostVoice: hostVoice,
-                guestVoice: guestVoice
-              }
+              tags: generateTags(scriptData.title, scriptData.description, topic)
             };
             
             const savedPodcast = await retryOperation(async () => {
@@ -1040,146 +989,110 @@
             
           } catch (jsonError) {
             console.error('Error parsing JSON:', jsonError);
-            setStatus('Failed to parse script data. Generating a simplified version...');
-            
-            // Fallback to a more structured approach with explicit format
-            const fallbackScript = await retryOperation(async () => {
-              return websim.chat.completions.create({
-                messages: [
-                  {
-                    role: "system",
-                    content: `Generate a simplified podcast script for the topic: "${topic}".
-                    Format your response using this EXACT JSON structure and nothing else:
-                    {
-                      "title": "A short title",
-                      "description": "A brief description",
-                      "host": {
-                        "name": "Host Name",
-                        "description": "Host description"
-                      },
-                      "guest": {
-                        "name": "Guest Name",
-                        "description": "Guest description"
-                      },
-                      "script": [
-                        {"speaker": "host", "text": "Line 1"},
-                        {"speaker": "guest", "text": "Line 2"},
-                        {"speaker": "host", "text": "Line 3"},
-                        {"speaker": "guest", "text": "Line 4"},
-                        {"speaker": "host", "text": "Line 5"},
-                        {"speaker": "guest", "text": "Line 6"},
-                        {"speaker": "host", "text": "Line 7"},
-                        {"speaker": "guest", "text": "Line 8"},
-                        {"speaker": "host", "text": "Line 9"},
-                        {"speaker": "guest", "text": "Line 10"}
-                      ]
-                    }`
-                  }
-                ],
-                json: true
-              });
-            });
+            setStatus('Error parsing script data. Retrying with fixed format...');
             
             try {
-              const fallbackData = extractAndParseJSON(fallbackScript.content);
-              setCurrentScript(fallbackData);
-              
-              room.updatePresence({
-                generationId: genId,
-                progress: 10,
-                topic: topic
-              });
-              
-              const speakerAvatars = await generateSpeakerAvatars(fallbackData.host, fallbackData.guest);
-              
-              room.updatePresence({
-                generationId: genId,
-                progress: 15,
-                topic: topic
-              });
-              
-              const imageDescriptions = await generateImageDescriptions(fallbackData.script);
-              
-              room.updatePresence({
-                generationId: genId,
-                progress: 20,
-                topic: topic
-              });
-              
-              const images = await generateImages(imageDescriptions);
-              
-              room.updatePresence({
-                generationId: genId,
-                progress: 30,
-                topic: topic
-              });
-              
-              setStatus('Generating voice for host...');
-              
-              const tracks = [];
-              let progressIncrement = 60 / fallbackData.script.length;
-              
-              // Select diverse voices for the speakers
-              const { hostVoice, guestVoice } = selectDiverseVoices();
-              
-              for (let i = 0; i < fallbackData.script.length; i++) {
-                const line = fallbackData.script[i];
-                const voice = line.speaker === 'host' ? hostVoice : guestVoice;
+              const jsonMatch = jsonContent.match(/\{[\s\S]*\}/);
+              if (jsonMatch) {
+                const extractedJson = jsonMatch[0];
+                const scriptData = JSON.parse(extractedJson);
                 
-                setStatus(`Generating voice for ${line.speaker} (${i+1}/${fallbackData.script.length})...`);
-                
-                const ttsResult = await retryOperation(async () => {
-                  setStatus(`Generating voice for ${line.speaker} (${i+1}/${fallbackData.script.length})... (Attempting)`);
-                  return websim.textToSpeech({
-                    text: line.text,
-                    voice: voice
-                  });
-                });
-                
-                tracks.push({
-                  speaker: line.speaker,
-                  text: line.text,
-                  audioUrl: ttsResult.url
-                });
+                setCurrentScript(scriptData);
                 
                 room.updatePresence({
                   generationId: genId,
-                  progress: 30 + (i + 1) * progressIncrement,
+                  progress: 10,
                   topic: topic
                 });
-              }
-              
-              setStatus('Saving podcast...');
-              
-              const podcastData = {
-                title: fallbackData.title,
-                description: fallbackData.description,
-                topic: topic,
-                host: fallbackData.host,
-                guest: fallbackData.guest,
-                script: fallbackData.script,
-                tracks: tracks,
-                images: images,
-                speakerAvatars: speakerAvatars,
-                tags: generateTags(fallbackData.title, fallbackData.description, topic),
-                voiceInfo: {
-                  hostVoice: hostVoice,
-                  guestVoice: guestVoice
+                
+                const speakerAvatars = await generateSpeakerAvatars(scriptData.host, scriptData.guest);
+                
+                room.updatePresence({
+                  generationId: genId,
+                  progress: 15,
+                  topic: topic
+                });
+                
+                const imageDescriptions = await generateImageDescriptions(scriptData.script);
+                
+                room.updatePresence({
+                  generationId: genId,
+                  progress: 20,
+                  topic: topic
+                });
+                
+                const images = await generateImages(imageDescriptions);
+                
+                room.updatePresence({
+                  generationId: genId,
+                  progress: 30,
+                  topic: topic
+                });
+                
+                setStatus('Generating voice for host...');
+                
+                const tracks = [];
+                let progressIncrement = 60 / scriptData.script.length;
+                
+                const hostVoice = "en-male";
+                const guestVoice = "en-female";
+                
+                for (let i = 0; i < scriptData.script.length; i++) {
+                  const line = scriptData.script[i];
+                  const voice = line.speaker === 'host' ? hostVoice : guestVoice;
+                  
+                  setStatus(`Generating voice for ${line.speaker} (${i+1}/${scriptData.script.length})...`);
+                  
+                  const ttsResult = await retryOperation(async () => {
+                    setStatus(`Generating voice for ${line.speaker} (${i+1}/${scriptData.script.length})... (Attempting)`);
+                    return websim.textToSpeech({
+                      text: line.text,
+                      voice: voice
+                    });
+                  });
+                  
+                  tracks.push({
+                    speaker: line.speaker,
+                    text: line.text,
+                    audioUrl: ttsResult.url
+                  });
+                  
+                  room.updatePresence({
+                    generationId: genId,
+                    progress: 30 + (i + 1) * progressIncrement,
+                    topic: topic
+                  });
                 }
-              };
-              
-              const savedPodcast = await retryOperation(async () => {
-                setStatus('Saving podcast... (Attempting)');
-                return room.collection(PODCAST_TYPE).create(podcastData);
-              });
-              
-              setStatus('Podcast generated successfully!');
-              
-              handlePlayPodcast(savedPodcast);
-              
-            } catch (fallbackError) {
-              console.error('Failed to generate fallback script:', fallbackError);
-              throw new Error('Failed to generate podcast after multiple attempts');
+                
+                setStatus('Saving podcast...');
+                
+                const podcastData = {
+                  title: scriptData.title,
+                  description: scriptData.description,
+                  topic: topic,
+                  host: scriptData.host,
+                  guest: scriptData.guest,
+                  script: scriptData.script,
+                  tracks: tracks,
+                  images: images,
+                  speakerAvatars: speakerAvatars,
+                  tags: generateTags(scriptData.title, scriptData.description, topic)
+                };
+                
+                const savedPodcast = await retryOperation(async () => {
+                  setStatus('Saving podcast... (Attempting)');
+                  return room.collection(PODCAST_TYPE).create(podcastData);
+                });
+                
+                setStatus('Podcast generated successfully!');
+                
+                handlePlayPodcast(savedPodcast);
+              } else {
+                throw new Error('Could not extract valid JSON');
+              }
+            } catch (fixError) {
+              console.error('Failed to fix JSON:', fixError);
+              throw new Error('Could not parse script data after multiple attempts');
             }
           }
           
@@ -1204,6 +1117,21 @@
           setIsGenerating(false);
           setGenerationId(null);
         }
+      };
+      
+      // Generate tags from podcast content
+      const generateTags = (title, description, topic) => {
+        const combinedText = `${title} ${description} ${topic}`.toLowerCase();
+        
+        // Generate tags from common keywords
+        const possibleTags = [
+          'ai', 'technology', 'science', 'history', 'future', 'space', 
+          'psychology', 'health', 'business', 'education', 'philosophy',
+          'art', 'music', 'gaming', 'entertainment', 'culture', 'politics',
+          'environment', 'nature', 'society', 'innovation', 'ethics'
+        ];
+        
+        return possibleTags.filter(tag => combinedText.includes(tag));
       };
       
       // Auto-generate a podcast with images
@@ -1282,9 +1210,7 @@
                     ]
                   }
                   
-                  Make the conversation natural, educational and entertaining. Include some humor, facts, and good questions.
-                  
-                  IMPORTANT: Ensure you return ONLY valid JSON. Do not include any explanatory text outside the JSON object. Do not use markdown formatting or code block syntax.`
+                  Make the conversation natural, educational and entertaining. Include some humor, facts, and good questions.`
                 }
               ],
               json: true
@@ -1292,9 +1218,12 @@
           });
           
           let jsonContent = scriptCompletion.content;
+          if (jsonContent.includes('```')) {
+            jsonContent = jsonContent.replace(/```json\s*/g, '').replace(/```\s*$/g, '').trim();
+          }
           
           try {
-            const scriptData = extractAndParseJSON(jsonContent);
+            const scriptData = JSON.parse(jsonContent);
             setCurrentScript(scriptData);
             
             const speakerAvatars = await generateSpeakerAvatars(scriptData.host, scriptData.guest);
@@ -1326,8 +1255,8 @@
             const tracks = [];
             let progressIncrement = 60 / scriptData.script.length;
             
-            // Select diverse voices for the speakers
-            const { hostVoice, guestVoice } = selectDiverseVoices();
+            const hostVoice = "en-male";
+            const guestVoice = "en-female";
             
             for (let i = 0; i < scriptData.script.length; i++) {
               const line = scriptData.script[i];
@@ -1368,11 +1297,7 @@
               tracks: tracks,
               images: images,
               speakerAvatars: speakerAvatars,
-              tags: generateTags(scriptData.title, scriptData.description, autoTopic),
-              voiceInfo: {
-                hostVoice: hostVoice,
-                guestVoice: guestVoice
-              }
+              tags: generateTags(scriptData.title, scriptData.description, autoTopic)
             };
             
             const savedPodcast = await retryOperation(async () => {
@@ -1425,8 +1350,8 @@
                 const tracks = [];
                 let progressIncrement = 60 / scriptData.script.length;
                 
-                // Select diverse voices for the speakers
-                const { hostVoice, guestVoice } = selectDiverseVoices();
+                const hostVoice = "en-male";
+                const guestVoice = "en-female";
                 
                 for (let i = 0; i < scriptData.script.length; i++) {
                   const line = scriptData.script[i];
@@ -1467,11 +1392,7 @@
                   tracks: tracks,
                   images: images,
                   speakerAvatars: speakerAvatars,
-                  tags: generateTags(scriptData.title, scriptData.description, autoTopic),
-                  voiceInfo: {
-                    hostVoice: hostVoice,
-                    guestVoice: guestVoice
-                  }
+                  tags: generateTags(scriptData.title, scriptData.description, autoTopic)
                 };
                 
                 const savedPodcast = await retryOperation(async () => {
@@ -1603,7 +1524,7 @@
         }
       };
       
-      // Get filtered podcasts based on current tab, search query, and filter type
+      // Get filtered podcasts based on current tab, search query, filter type, and sort option
       const getFilteredPodcasts = () => {
         if (!podcasts || podcasts.length === 0) return [];
         
@@ -1641,50 +1562,50 @@
           }
         }
         
+        // Sort podcasts based on sort option
+        filtered.sort((a, b) => {
+          let comparison = 0;
+          
+          if (sortBy === 'upvotes') {
+            const aUpvotes = countUpvotes(a.id);
+            const bUpvotes = countUpvotes(b.id);
+            comparison = bUpvotes - aUpvotes; // Higher upvotes first by default
+          } else if (sortBy === 'newest') {
+            comparison = new Date(b.created_at) - new Date(a.created_at);
+          } else if (sortBy === 'oldest') {
+            comparison = new Date(a.created_at) - new Date(b.created_at);
+          } else if (sortBy === 'title') {
+            comparison = a.title.localeCompare(b.title);
+          }
+          
+          // Reverse if ascending order
+          return sortDirection === 'asc' ? -comparison : comparison;
+        });
+        
         return filtered;
       };
       
-      // Count upvotes for a specific podcast
-      const countUpvotes = (podcastId) => {
-        return upvotes.filter(upvote => upvote.podcastId === podcastId).length;
+      // Toggle sort direction when clicking on the same sort option
+      const handleSortChange = (newSortBy) => {
+        if (newSortBy === sortBy) {
+          // Toggle direction if clicking the same sort option
+          setSortDirection(prev => prev === 'asc' ? 'desc' : 'asc');
+        } else {
+          // Set new sort option with default direction
+          setSortBy(newSortBy);
+          // Default directions based on sort type
+          if (newSortBy === 'upvotes' || newSortBy === 'newest') {
+            setSortDirection('desc'); // Higher values first
+          } else {
+            setSortDirection('asc'); // Alphabetical order for titles
+          }
+        }
       };
       
-      // Check if current user upvoted a specific podcast
-      const hasUserUpvoted = (podcastId) => {
-        if (!currentUser) return false;
-        
-        return upvotes.some(
-          upvote => upvote.podcastId === podcastId && upvote.username === currentUser.username
-        );
-      };
-      
-      // Get the list of podcasts to display based on filters
+      // Get the list of podcasts to display based on filters and sorting
       const filteredPodcasts = useMemo(() => getFilteredPodcasts(), [
-        podcasts, upvotes, activeTab, searchQuery, filterType, currentUser
+        podcasts, upvotes, activeTab, searchQuery, filterType, currentUser, sortBy, sortDirection
       ]);
-      
-      const renderGeneratingUsers = () => {
-        if (generatingUsers.length === 0) return null;
-        
-        return (
-          <div className="generators-list">
-            <h3>Current Podcast Generation 
-              <span className="generator-count">{generatingUsers.length}</span>
-            </h3>
-            {generatingUsers.map((user) => (
-              <div key={user.generationId} className="generator-item">
-                <div className="generator-info">
-                  <span className="generator-name">{user.username}</span>
-                  <span className="generator-topic">Topic: "{user.topic}"</span>
-                </div>
-                <div className="progress-bar">
-                  <div className="progress-value" style={{ width: `${user.progress}%` }}></div>
-                </div>
-              </div>
-            ))}
-          </div>
-        );
-      };
       
       // Get the tab counts
       const getMyPodcastsCount = () => {
@@ -1699,6 +1620,20 @@
           .map(upvote => upvote.podcastId);
         
         return upvotedIds.length;
+      };
+      
+      // Count upvotes for a specific podcast
+      const countUpvotes = (podcastId) => {
+        return upvotes.filter(upvote => upvote.podcastId === podcastId).length;
+      };
+      
+      // Check if current user upvoted a specific podcast
+      const hasUserUpvoted = (podcastId) => {
+        if (!currentUser) return false;
+        
+        return upvotes.some(
+          upvote => upvote.podcastId === podcastId && upvote.username === currentUser.username
+        );
       };
       
       return (
@@ -1727,7 +1662,25 @@
               {isGenerating ? 'Generating...' : 'Generate Podcast'}
             </button>
             
-            {renderGeneratingUsers()}
+            {/* Render generating users list */}
+            {generatingUsers.length > 0 && (
+              <div className="generators-list">
+                <h3>Current Podcast Generation 
+                  <span className="generator-count">{generatingUsers.length}</span>
+                </h3>
+                {generatingUsers.map((user) => (
+                  <div key={user.generationId} className="generator-item">
+                    <div className="generator-info">
+                      <span className="generator-name">{user.username}</span>
+                      <span className="generator-topic">Topic: "{user.topic}"</span>
+                    </div>
+                    <div className="progress-bar">
+                      <div className="progress-value" style={{ width: `${user.progress}%` }}></div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
             
             <div className="status">{status}</div>
           </div>
@@ -1875,8 +1828,8 @@
               </div>
             </div>
             
-            {/* Search and filter bar */}
-            <div className="search-bar">
+            {/* Search, filter and sort bar */}
+            <div className="filter-controls">
               <input
                 type="text"
                 placeholder="Search podcasts..."
@@ -1892,6 +1845,20 @@
                 <option value="creator">Search by Creator</option>
                 <option value="tag">Search by Tag</option>
               </select>
+              
+              <select 
+                value={sortBy}
+                onChange={(e) => handleSortChange(e.target.value)}
+              >
+                <option value="upvotes">Sort by Upvotes</option>
+                <option value="newest">Sort by Newest</option>
+                <option value="oldest">Sort by Oldest</option>
+                <option value="title">Sort by Title</option>
+              </select>
+              
+              <button onClick={() => setSortDirection(prev => prev === 'asc' ? 'desc' : 'asc')}>
+                {sortDirection === 'asc' ? '↑ Ascending' : '↓ Descending'}
+              </button>
             </div>
             
             {/* Display podcasts */}
@@ -1908,7 +1875,12 @@
                   className={`podcast-entry ${playingPodcast?.id === podcast.id ? 'now-playing' : ''}`}
                   onClick={() => handlePlayPodcast(podcast)}
                 >
-                  <h3>{podcast.title}</h3>
+                  <h3>
+                    {podcast.title}
+                    {sortBy === 'upvotes' && (
+                      <span className="sort-indicator">{countUpvotes(podcast.id)}</span>
+                    )}
+                  </h3>
                   <p>{podcast.description}</p>
                   
                   <div className="creator-info">
