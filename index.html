@@ -248,53 +248,6 @@
     .progress-dot.active {
       background: #1DB954;
     }
-    
-    /* Speaker avatars styling */
-    .avatars-container {
-      display: flex;
-      justify-content: space-around;
-      align-items: center;
-      margin: 20px 0;
-      height: 180px;
-    }
-    
-    .speaker-avatar {
-      width: 150px;
-      height: 150px;
-      transition: all 0.3s ease;
-      filter: grayscale(50%);
-      opacity: 0.7;
-      position: relative;
-    }
-    
-    .speaker-avatar.active {
-      filter: grayscale(0%);
-      opacity: 1;
-      animation: bounce 0.5s infinite alternate;
-    }
-    
-    @keyframes bounce {
-      from {
-        transform: translateY(0px);
-      }
-      to {
-        transform: translateY(-10px);
-      }
-    }
-    
-    .speaker-name {
-      text-align: center;
-      margin-top: 5px;
-      font-weight: bold;
-    }
-    
-    .host-name {
-      color: #1DB954;
-    }
-    
-    .guest-name {
-      color: #E91E63;
-    }
   </style>
   <script src="https://cdn.jsdelivr.net/npm/react@18/umd/react.development.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/react-dom@18/umd/react-dom.development.js"></script>
@@ -307,8 +260,8 @@
     const { useState, useEffect, useRef } = React;
     
     // Podcast types
-    const PODCAST_TYPE = 'podcast_v3';
-    const PODCAST_TRACK_TYPE = 'podcast_track_v3';
+    const PODCAST_TYPE = 'podcast_v2';
+    const PODCAST_TRACK_TYPE = 'podcast_track_v2';
     
     // Retry configuration
     const MAX_RETRIES = 3;
@@ -414,7 +367,7 @@
         if (playingPodcast && scriptContainerRef.current) {
           const activeElement = scriptContainerRef.current.querySelector('.now-playing');
           if (activeElement) {
-            activeElement.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'nearest' });
+            activeElement.scrollIntoView({ behavior: 'smooth', block: 'center' });
           }
         }
       }, [currentTrackIndex, playingPodcast]);
@@ -564,45 +517,6 @@
         return images;
       };
       
-      // Generate speaker avatars with transparent backgrounds
-      const generateSpeakerAvatars = async (host, guest) => {
-        const avatars = {};
-        
-        setStatus('Generating host avatar...');
-        
-        // Generate host avatar with retry
-        const hostAvatarDescription = `Portrait of ${host.name}, ${host.description}. Professional podcast host style, minimalist design, studio lighting. Solid white background.`;
-        
-        const hostAvatar = await retryOperation(async () => {
-          setStatus('Generating host avatar... (Attempting)');
-          return websim.imageGen({
-            prompt: hostAvatarDescription,
-            aspect_ratio: "1:1",
-            remove_background: true
-          });
-        });
-        
-        avatars.host = hostAvatar.url;
-        
-        setStatus('Generating guest avatar...');
-        
-        // Generate guest avatar with retry
-        const guestAvatarDescription = `Portrait of ${guest.name}, ${guest.description}. Professional podcast guest style, minimalist design, studio lighting. Solid white background.`;
-        
-        const guestAvatar = await retryOperation(async () => {
-          setStatus('Generating guest avatar... (Attempting)');
-          return websim.imageGen({
-            prompt: guestAvatarDescription,
-            aspect_ratio: "1:1",
-            remove_background: true
-          });
-        });
-        
-        avatars.guest = guestAvatar.url;
-        
-        return avatars;
-      };
-      
       // Generate a podcast
       const generatePodcast = async () => {
         if (!room || !topic.trim() || isGenerating) return;
@@ -638,11 +552,13 @@
                     "description": "Brief description of the podcast",
                     "host": {
                       "name": "Host Name",
-                      "description": "Brief description of the host"
+                      "description": "Brief description of the host",
+                      "gender": "male or female"
                     },
                     "guest": {
                       "name": "Guest Name",
-                      "description": "Brief description of the guest and their expertise"
+                      "description": "Brief description of the guest and their expertise",
+                      "gender": "male or female"
                     },
                     "script": [
                       {"speaker": "host", "text": "Welcome to the show!"},
@@ -675,16 +591,6 @@
               topic: topic
             });
             
-            // Generate speaker avatars
-            setStatus('Generating speaker avatars...');
-            const speakerAvatars = await generateSpeakerAvatars(scriptData.host, scriptData.guest);
-            
-            room.updatePresence({
-              isGenerating: true,
-              progress: 15,
-              topic: topic
-            });
-            
             // Generate image descriptions for the script
             setStatus('Generating image descriptions...');
             const imageDescriptions = await generateImageDescriptions(scriptData.script);
@@ -711,9 +617,9 @@
             const tracks = [];
             let progressIncrement = 60 / scriptData.script.length;
             
-            // Generate a host voice
-            const hostVoice = "en-male";
-            const guestVoice = "en-female";
+            // Generate voices based on character genders
+            const hostVoice = scriptData.host.gender === 'female' ? "en-female" : "en-male";
+            const guestVoice = scriptData.guest.gender === 'female' ? "en-female" : "en-male";
             
             for (let i = 0; i < scriptData.script.length; i++) {
               const line = scriptData.script[i];
@@ -754,8 +660,7 @@
               guest: scriptData.guest,
               script: scriptData.script,
               tracks: tracks,
-              images: images,
-              speakerAvatars: speakerAvatars // Add speaker avatars to podcast data
+              images: images
             };
             
             // Add retry for database save
@@ -878,11 +783,13 @@
                     "description": "Brief description of the podcast",
                     "host": {
                       "name": "Host Name",
-                      "description": "Brief description of the host"
+                      "description": "Brief description of the host",
+                      "gender": "male or female"
                     },
                     "guest": {
                       "name": "Guest Name",
-                      "description": "Brief description of the guest and their expertise"
+                      "description": "Brief description of the guest and their expertise",
+                      "gender": "male or female"
                     },
                     "script": [
                       {"speaker": "host", "text": "Welcome to the show!"},
@@ -908,16 +815,6 @@
           try {
             const scriptData = JSON.parse(jsonContent);
             setCurrentScript(scriptData);
-            
-            // Generate speaker avatars
-            setStatus('Generating speaker avatars...');
-            const speakerAvatars = await generateSpeakerAvatars(scriptData.host, scriptData.guest);
-            
-            room.updatePresence({
-              isGenerating: true,
-              progress: 15,
-              topic: autoTopic
-            });
             
             // Generate image descriptions
             setStatus('Generating image descriptions...');
@@ -952,9 +849,9 @@
             const tracks = [];
             let progressIncrement = 60 / scriptData.script.length;
             
-            // Generate a host voice
-            const hostVoice = "en-male";
-            const guestVoice = "en-female";
+            // Generate voices based on character genders
+            const hostVoice = scriptData.host.gender === 'female' ? "en-female" : "en-male";
+            const guestVoice = scriptData.guest.gender === 'female' ? "en-female" : "en-male";
             
             for (let i = 0; i < scriptData.script.length; i++) {
               const line = scriptData.script[i];
@@ -995,8 +892,7 @@
               guest: scriptData.guest,
               script: scriptData.script,
               tracks: tracks,
-              images: images,
-              speakerAvatars: speakerAvatars // Add speaker avatars to podcast data
+              images: images
             };
             
             const savedPodcast = await retryOperation(async () => {
@@ -1161,28 +1057,6 @@
                     <p><span className="guest">{playingPodcast.guest.name}</span>: {playingPodcast.guest.description}</p>
                   </div>
                 </div>
-                
-                {/* Speaker avatars */}
-                {playingPodcast.speakerAvatars && (
-                  <div className="avatars-container">
-                    <div>
-                      <img 
-                        src={playingPodcast.speakerAvatars.host} 
-                        alt={`${playingPodcast.host.name}`}
-                        className={`speaker-avatar ${playingPodcast.script[currentTrackIndex]?.speaker === 'host' ? 'active' : ''}`}
-                      />
-                      <div className="speaker-name host-name">{playingPodcast.host.name}</div>
-                    </div>
-                    <div>
-                      <img 
-                        src={playingPodcast.speakerAvatars.guest} 
-                        alt={`${playingPodcast.guest.name}`}
-                        className={`speaker-avatar ${playingPodcast.script[currentTrackIndex]?.speaker === 'guest' ? 'active' : ''}`}
-                      />
-                      <div className="speaker-name guest-name">{playingPodcast.guest.name}</div>
-                    </div>
-                  </div>
-                )}
                 
                 {/* Rearranged player layout */}
                 <div className="player-layout">
