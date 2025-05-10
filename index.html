@@ -614,7 +614,7 @@
             
             const playbackEntry = Object.entries(presence).find(([_, data]) => data.isPlaying);
             if (playbackEntry) {
-              const [_clientId, data] = playbackEntry;
+              const [clientId, data] = playbackEntry;
               if (data.podcastId && data.trackIndex !== undefined) {
                 handlePlayRequest(data.podcastId, data.trackIndex);
               }
@@ -729,6 +729,81 @@
           }
         }
       }, [playingPodcast, currentTrackIndex]);
+      
+      // Count upvotes for a specific podcast
+      const countUpvotes = (podcastId) => {
+        return upvotes.filter(upvote => upvote.podcastId === podcastId).length;
+      };
+      
+      // Check if current user upvoted a specific podcast
+      const hasUserUpvoted = (podcastId) => {
+        if (!currentUser) return false;
+        
+        return upvotes.some(
+          upvote => upvote.podcastId === podcastId && upvote.username === currentUser.username
+        );
+      };
+      
+      // Get filtered podcasts based on current tab, search query, filter type, and sort option
+      const getFilteredPodcasts = () => {
+        if (!podcasts || podcasts.length === 0) return [];
+        
+        // Start with all podcasts
+        let filtered = [...podcasts];
+        
+        // Filter by tab selection
+        if (activeTab === 'my-podcasts' && currentUser) {
+          filtered = filtered.filter(podcast => podcast.username === currentUser.username);
+        } else if (activeTab === 'upvoted' && currentUser) {
+          const upvotedIds = upvotes
+            .filter(upvote => upvote.username === currentUser.username)
+            .map(upvote => upvote.podcastId);
+          
+          filtered = filtered.filter(podcast => upvotedIds.includes(podcast.id));
+        }
+        
+        // Apply search query if present
+        if (searchQuery.trim()) {
+          const query = searchQuery.toLowerCase().trim();
+          
+          if (filterType === 'title') {
+            filtered = filtered.filter(podcast => 
+              podcast.title.toLowerCase().includes(query) || 
+              podcast.description.toLowerCase().includes(query)
+            );
+          } else if (filterType === 'creator') {
+            filtered = filtered.filter(podcast => 
+              podcast.username.toLowerCase().includes(query)
+            );
+          } else if (filterType === 'tag') {
+            filtered = filtered.filter(podcast => 
+              podcast.tags && podcast.tags.some(tag => tag.toLowerCase().includes(query))
+            );
+          }
+        }
+        
+        // Sort podcasts based on sort option
+        filtered.sort((a, b) => {
+          let comparison = 0;
+          
+          if (sortBy === 'upvotes') {
+            const aUpvotes = countUpvotes(a.id);
+            const bUpvotes = countUpvotes(b.id);
+            comparison = bUpvotes - aUpvotes; // Higher upvotes first by default
+          } else if (sortBy === 'newest') {
+            comparison = new Date(b.created_at) - new Date(a.created_at);
+          } else if (sortBy === 'oldest') {
+            comparison = new Date(a.created_at) - new Date(b.created_at);
+          } else if (sortBy === 'title') {
+            comparison = a.title.localeCompare(b.title);
+          }
+          
+          // Reverse if ascending order
+          return sortDirection === 'asc' ? -comparison : comparison;
+        });
+        
+        return filtered;
+      };
       
       // Generate image descriptions from script lines
       const generateImageDescriptions = async (script) => {
@@ -1524,67 +1599,6 @@
         }
       };
       
-      // Get filtered podcasts based on current tab, search query, filter type, and sort option
-      const getFilteredPodcasts = () => {
-        if (!podcasts || podcasts.length === 0) return [];
-        
-        // Start with all podcasts
-        let filtered = [...podcasts];
-        
-        // Filter by tab selection
-        if (activeTab === 'my-podcasts' && currentUser) {
-          filtered = filtered.filter(podcast => podcast.username === currentUser.username);
-        } else if (activeTab === 'upvoted' && currentUser) {
-          const upvotedIds = upvotes
-            .filter(upvote => upvote.username === currentUser.username)
-            .map(upvote => upvote.podcastId);
-          
-          filtered = filtered.filter(podcast => upvotedIds.includes(podcast.id));
-        }
-        
-        // Apply search query if present
-        if (searchQuery.trim()) {
-          const query = searchQuery.toLowerCase().trim();
-          
-          if (filterType === 'title') {
-            filtered = filtered.filter(podcast => 
-              podcast.title.toLowerCase().includes(query) || 
-              podcast.description.toLowerCase().includes(query)
-            );
-          } else if (filterType === 'creator') {
-            filtered = filtered.filter(podcast => 
-              podcast.username.toLowerCase().includes(query)
-            );
-          } else if (filterType === 'tag') {
-            filtered = filtered.filter(podcast => 
-              podcast.tags && podcast.tags.some(tag => tag.toLowerCase().includes(query))
-            );
-          }
-        }
-        
-        // Sort podcasts based on sort option
-        filtered.sort((a, b) => {
-          let comparison = 0;
-          
-          if (sortBy === 'upvotes') {
-            const aUpvotes = countUpvotes(a.id);
-            const bUpvotes = countUpvotes(b.id);
-            comparison = bUpvotes - aUpvotes; // Higher upvotes first by default
-          } else if (sortBy === 'newest') {
-            comparison = new Date(b.created_at) - new Date(a.created_at);
-          } else if (sortBy === 'oldest') {
-            comparison = new Date(a.created_at) - new Date(b.created_at);
-          } else if (sortBy === 'title') {
-            comparison = a.title.localeCompare(b.title);
-          }
-          
-          // Reverse if ascending order
-          return sortDirection === 'asc' ? -comparison : comparison;
-        });
-        
-        return filtered;
-      };
-      
       // Toggle sort direction when clicking on the same sort option
       const handleSortChange = (newSortBy) => {
         if (newSortBy === sortBy) {
@@ -1620,20 +1634,6 @@
           .map(upvote => upvote.podcastId);
         
         return upvotedIds.length;
-      };
-      
-      // Count upvotes for a specific podcast
-      const countUpvotes = (podcastId) => {
-        return upvotes.filter(upvote => upvote.podcastId === podcastId).length;
-      };
-      
-      // Check if current user upvoted a specific podcast
-      const hasUserUpvoted = (podcastId) => {
-        if (!currentUser) return false;
-        
-        return upvotes.some(
-          upvote => upvote.podcastId === podcastId && upvote.username === currentUser.username
-        );
       };
       
       return (
