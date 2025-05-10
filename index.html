@@ -522,6 +522,29 @@
       throw lastError;
     };
     
+    // Function to select diverse voices for podcast speakers
+    const selectDiverseVoices = () => {
+      // Available language codes
+      const languages = [
+        "en", "es", "fr", "de", "it", "pt", "pl", "tr", 
+        "ru", "nl", "cs", "ar", "zh", "hu", "ko", "hi"
+      ];
+      
+      // Randomly select two different languages for the speakers
+      let hostLang = languages[Math.floor(Math.random() * languages.length)];
+      let guestLang;
+      
+      do {
+        guestLang = languages[Math.floor(Math.random() * languages.length)];
+      } while (guestLang === hostLang);
+      
+      // Return voice codes
+      return {
+        hostVoice: `${hostLang}-male`,
+        guestVoice: `${guestLang}-female`
+      };
+    };
+    
     function App() {
       const [room, setRoom] = useState(null);
       const [topic, setTopic] = useState('');
@@ -899,8 +922,8 @@
             const tracks = [];
             let progressIncrement = 60 / scriptData.script.length;
             
-            const hostVoice = "en-male";
-            const guestVoice = "en-female";
+            // Select diverse voices for the speakers
+            const { hostVoice, guestVoice } = selectDiverseVoices();
             
             for (let i = 0; i < scriptData.script.length; i++) {
               const line = scriptData.script[i];
@@ -941,7 +964,11 @@
               tracks: tracks,
               images: images,
               speakerAvatars: speakerAvatars,
-              tags: generateTags(scriptData.title, scriptData.description, topic)
+              tags: generateTags(scriptData.title, scriptData.description, topic),
+              voiceInfo: {
+                hostVoice: hostVoice,
+                guestVoice: guestVoice
+              }
             };
             
             const savedPodcast = await retryOperation(async () => {
@@ -1000,8 +1027,8 @@
                 const tracks = [];
                 let progressIncrement = 60 / scriptData.script.length;
                 
-                const hostVoice = "en-male";
-                const guestVoice = "en-female";
+                // Select diverse voices for the speakers
+                const { hostVoice, guestVoice } = selectDiverseVoices();
                 
                 for (let i = 0; i < scriptData.script.length; i++) {
                   const line = scriptData.script[i];
@@ -1042,7 +1069,11 @@
                   tracks: tracks,
                   images: images,
                   speakerAvatars: speakerAvatars,
-                  tags: generateTags(scriptData.title, scriptData.description, topic)
+                  tags: generateTags(scriptData.title, scriptData.description, topic),
+                  voiceInfo: {
+                    hostVoice: hostVoice,
+                    guestVoice: guestVoice
+                  }
                 };
                 
                 const savedPodcast = await retryOperation(async () => {
@@ -1083,21 +1114,6 @@
           setIsGenerating(false);
           setGenerationId(null);
         }
-      };
-      
-      // Generate tags from podcast content
-      const generateTags = (title, description, topic) => {
-        const combinedText = `${title} ${description} ${topic}`.toLowerCase();
-        
-        // Generate tags from common keywords
-        const possibleTags = [
-          'ai', 'technology', 'science', 'history', 'future', 'space', 
-          'psychology', 'health', 'business', 'education', 'philosophy',
-          'art', 'music', 'gaming', 'entertainment', 'culture', 'politics',
-          'environment', 'nature', 'society', 'innovation', 'ethics'
-        ];
-        
-        return possibleTags.filter(tag => combinedText.includes(tag));
       };
       
       // Auto-generate a podcast with images
@@ -1221,8 +1237,8 @@
             const tracks = [];
             let progressIncrement = 60 / scriptData.script.length;
             
-            const hostVoice = "en-male";
-            const guestVoice = "en-female";
+            // Select diverse voices for the speakers
+            const { hostVoice, guestVoice } = selectDiverseVoices();
             
             for (let i = 0; i < scriptData.script.length; i++) {
               const line = scriptData.script[i];
@@ -1263,7 +1279,11 @@
               tracks: tracks,
               images: images,
               speakerAvatars: speakerAvatars,
-              tags: generateTags(scriptData.title, scriptData.description, autoTopic)
+              tags: generateTags(scriptData.title, scriptData.description, autoTopic),
+              voiceInfo: {
+                hostVoice: hostVoice,
+                guestVoice: guestVoice
+              }
             };
             
             const savedPodcast = await retryOperation(async () => {
@@ -1316,8 +1336,8 @@
                 const tracks = [];
                 let progressIncrement = 60 / scriptData.script.length;
                 
-                const hostVoice = "en-male";
-                const guestVoice = "en-female";
+                // Select diverse voices for the speakers
+                const { hostVoice, guestVoice } = selectDiverseVoices();
                 
                 for (let i = 0; i < scriptData.script.length; i++) {
                   const line = scriptData.script[i];
@@ -1358,7 +1378,11 @@
                   tracks: tracks,
                   images: images,
                   speakerAvatars: speakerAvatars,
-                  tags: generateTags(scriptData.title, scriptData.description, autoTopic)
+                  tags: generateTags(scriptData.title, scriptData.description, autoTopic),
+                  voiceInfo: {
+                    hostVoice: hostVoice,
+                    guestVoice: guestVoice
+                  }
                 };
                 
                 const savedPodcast = await retryOperation(async () => {
