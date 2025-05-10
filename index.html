@@ -580,7 +580,7 @@
             
             const playbackEntry = Object.entries(presence).find(([_, data]) => data.isPlaying);
             if (playbackEntry) {
-              const![_clientId, data] = playbackEntry;
+              const [_clientId, data] = playbackEntry;
               if (data.podcastId && data.trackIndex !== undefined) {
                 handlePlayRequest(data.podcastId, data.trackIndex);
               }
