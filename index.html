@@ -32,7 +32,7 @@
       border-radius: 10px;
       margin-bottom: 20px;
     }
-    input, button, textarea {
+    input, button, textarea, select {
       width: 100%;
       padding: 12px;
       margin-bottom: 10px;
@@ -152,6 +152,7 @@
       border-radius: 5px;
       cursor: pointer;
       transition: background 0.3s;
+      position: relative;
     }
     .podcast-entry:hover {
       background: #4E4E4E;
@@ -357,6 +358,131 @@
       font-size: 12px;
       font-weight: bold;
     }
+    
+    /* New styles for podcast search and filtering */
+    .podcast-tabs {
+      display: flex;
+      gap: 10px;
+      margin-bottom: 15px;
+    }
+    
+    .podcast-tab {
+      background: #3E3E3E;
+      padding: 10px 15px;
+      border-radius: 5px 5px 0 0;
+      cursor: pointer;
+      transition: background 0.3s;
+    }
+    
+    .podcast-tab:hover {
+      background: #4E4E4E;
+    }
+    
+    .podcast-tab.active {
+      background: #1DB954;
+      color: #000;
+    }
+    
+    .search-bar {
+      display: flex;
+      gap: 10px;
+      margin-bottom: 15px;
+    }
+    
+    .search-bar input {
+      flex: 3;
+      margin-bottom: 0;
+    }
+    
+    .search-bar select {
+      flex: 1;
+      margin-bottom: 0;
+    }
+    
+    .badge-count {
+      background: #1DB954;
+      color: #000;
+      border-radius: 12px;
+      padding: 2px 8px;
+      font-size: 12px;
+      margin-left: 8px;
+    }
+    
+    /* Upvote button styles */
+    .upvote-button {
+      position: absolute;
+      top: 15px;
+      right: 15px;
+      background: #3E3E3E;
+      color: #ccc;
+      border: none;
+      border-radius: 50%;
+      width: 36px;
+      height: 36px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      transition: all 0.3s;
+    }
+    
+    .upvote-button:hover {
+      background: #4E4E4E;
+    }
+    
+    .upvote-button.upvoted {
+      background: #1DB954;
+      color: #000;
+    }
+    
+    .upvote-count {
+      position: absolute;
+      top: 15px;
+      right: 60px;
+      font-weight: bold;
+      color: #ccc;
+    }
+    
+    .upvote-count.upvoted {
+      color: #1DB954;
+    }
+    
+    /* Creator info styling */
+    .creator-info {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-top: 8px;
+    }
+    
+    .creator-avatar {
+      width: 24px;
+      height: 24px;
+      border-radius: 50%;
+    }
+    
+    .creator-name {
+      font-weight: bold;
+      color: #ccc;
+    }
+    
+    .no-results {
+      background: #3E3E3E;
+      padding: 15px;
+      border-radius: 5px;
+      text-align: center;
+    }
+    
+    .tag {
+      display: inline-block;
+      background: #3E3E3E;
+      color: #ccc;
+      padding: 4px 8px;
+      border-radius: 12px;
+      font-size: 12px;
+      margin-right: 5px;
+      margin-top: 5px;
+    }
   </style>
   <script src="https://cdn.jsdelivr.net/npm/react@18/umd/react.development.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/react-dom@18/umd/react-dom.development.js"></script>
@@ -366,11 +492,11 @@
   <div id="app"></div>
 
   <script type="text/babel">
-    const { useState, useEffect, useRef } = React;
+    const { useState, useEffect, useRef, useMemo } = React;
     
     // Podcast types
     const PODCAST_TYPE = 'podcast_v3';
-    const PODCAST_TRACK_TYPE = 'podcast_track_v3';
+    const PODCAST_UPVOTE_TYPE = 'podcast_upvote_v3';
     
     // Retry configuration
     const MAX_RETRIES = 3;
@@ -405,14 +531,20 @@
       const [playingPodcast, setPlayingPodcast] = useState(null);
       const [currentTrackIndex, setCurrentTrackIndex] = useState(0);
       const [podcasts, setPodcasts] = useState([]);
+      const [upvotes, setUpvotes] = useState([]);
       const [status, setStatus] = useState('Ready to generate a podcast');
       const [isPlaying, setIsPlaying] = useState(false);
       const [currentUser, setCurrentUser] = useState(null);
       const [users, setUsers] = useState({});
       const [currentImageIndex, setCurrentImageIndex] = useState(0);
       const [showImageCaption, setShowImageCaption] = useState(true);
-      const [generationId, setGenerationId] = useState(null); 
-
+      const [generationId, setGenerationId] = useState(null);
+      
+      // New state for search and filtering
+      const [activeTab, setActiveTab] = useState('all');
+      const [searchQuery, setSearchQuery] = useState('');
+      const [filterType, setFilterType] = useState('title');
+      
       const audioRef = useRef(new Audio());
       const scriptContainerRef = useRef(null);
       
@@ -448,7 +580,7 @@
             
             const playbackEntry = Object.entries(presence).find(([_, data]) => data.isPlaying);
             if (playbackEntry) {
-              const [clientId, data] = playbackEntry;
+              const![_clientId, data] = playbackEntry;
               if (data.podcastId && data.trackIndex !== undefined) {
                 handlePlayRequest(data.podcastId, data.trackIndex);
               }
@@ -462,15 +594,22 @@
         };
       }, []);
       
-      // Load podcasts from database
+      // Load podcasts and upvotes from database
       useEffect(() => {
         if (!room) return;
         
-        const unsubscribe = room.collection(PODCAST_TYPE).subscribe((latestPodcasts) => {
+        const podcastsUnsubscribe = room.collection(PODCAST_TYPE).subscribe((latestPodcasts) => {
           setPodcasts(latestPodcasts.sort((a, b) => new Date(b.created_at) - new Date(a.created_at)));
         });
         
-        return () => unsubscribe();
+        const upvotesUnsubscribe = room.collection(PODCAST_UPVOTE_TYPE).subscribe((latestUpvotes) => {
+          setUpvotes(latestUpvotes);
+        });
+        
+        return () => {
+          podcastsUnsubscribe();
+          upvotesUnsubscribe();
+        };
       }, [room]);
       
       // Scroll to current script line when it changes
@@ -478,7 +617,7 @@
         if (playingPodcast && scriptContainerRef.current) {
           const activeElement = scriptContainerRef.current.querySelector('.now-playing');
           if (activeElement) {
-            activeElement.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'nearest' });
+            activeElement.scrollIntoView({ behavior: 'smooth', block: 'center' });
           }
         }
       }, [currentTrackIndex, playingPodcast]);
@@ -801,7 +940,8 @@
               script: scriptData.script,
               tracks: tracks,
               images: images,
-              speakerAvatars: speakerAvatars 
+              speakerAvatars: speakerAvatars,
+              tags: generateTags(scriptData.title, scriptData.description, topic)
             };
             
             const savedPodcast = await retryOperation(async () => {
@@ -901,7 +1041,8 @@
                   script: scriptData.script,
                   tracks: tracks,
                   images: images,
-                  speakerAvatars: speakerAvatars 
+                  speakerAvatars: speakerAvatars,
+                  tags: generateTags(scriptData.title, scriptData.description, topic)
                 };
                 
                 const savedPodcast = await retryOperation(async () => {
@@ -942,6 +1083,21 @@
           setIsGenerating(false);
           setGenerationId(null);
         }
+      };
+      
+      // Generate tags from podcast content
+      const generateTags = (title, description, topic) => {
+        const combinedText = `${title} ${description} ${topic}`.toLowerCase();
+        
+        // Generate tags from common keywords
+        const possibleTags = [
+          'ai', 'technology', 'science', 'history', 'future', 'space', 
+          'psychology', 'health', 'business', 'education', 'philosophy',
+          'art', 'music', 'gaming', 'entertainment', 'culture', 'politics',
+          'environment', 'nature', 'society', 'innovation', 'ethics'
+        ];
+        
+        return possibleTags.filter(tag => combinedText.includes(tag));
       };
       
       // Auto-generate a podcast with images
@@ -1106,7 +1262,8 @@
               script: scriptData.script,
               tracks: tracks,
               images: images,
-              speakerAvatars: speakerAvatars 
+              speakerAvatars: speakerAvatars,
+              tags: generateTags(scriptData.title, scriptData.description, autoTopic)
             };
             
             const savedPodcast = await retryOperation(async () => {
@@ -1200,7 +1357,8 @@
                   script: scriptData.script,
                   tracks: tracks,
                   images: images,
-                  speakerAvatars: speakerAvatars 
+                  speakerAvatars: speakerAvatars,
+                  tags: generateTags(scriptData.title, scriptData.description, autoTopic)
                 };
                 
                 const savedPodcast = await retryOperation(async () => {
@@ -1301,6 +1459,97 @@
         setShowImageCaption(!showImageCaption);
       };
       
+      // Handle podcast upvote
+      const handleUpvote = async (podcast, event) => {
+        event.stopPropagation();
+        
+        if (!room || !currentUser) return;
+        
+        // Check if user already upvoted this podcast
+        const existingUpvote = upvotes.find(
+          upvote => upvote.podcastId === podcast.id && upvote.username === currentUser.username
+        );
+        
+        if (existingUpvote) {
+          // Remove upvote
+          try {
+            await room.collection(PODCAST_UPVOTE_TYPE).delete(existingUpvote.id);
+          } catch (error) {
+            console.error('Error removing upvote:', error);
+          }
+        } else {
+          // Add upvote
+          try {
+            await room.collection(PODCAST_UPVOTE_TYPE).create({
+              podcastId: podcast.id,
+              podcastTitle: podcast.title
+            });
+          } catch (error) {
+            console.error('Error adding upvote:', error);
+          }
+        }
+      };
+      
+      // Get filtered podcasts based on current tab, search query, and filter type
+      const getFilteredPodcasts = () => {
+        if (!podcasts || podcasts.length === 0) return [];
+        
+        // Start with all podcasts
+        let filtered = [...podcasts];
+        
+        // Filter by tab selection
+        if (activeTab === 'my-podcasts' && currentUser) {
+          filtered = filtered.filter(podcast => podcast.username === currentUser.username);
+        } else if (activeTab === 'upvoted' && currentUser) {
+          const upvotedIds = upvotes
+            .filter(upvote => upvote.username === currentUser.username)
+            .map(upvote => upvote.podcastId);
+          
+          filtered = filtered.filter(podcast => upvotedIds.includes(podcast.id));
+        }
+        
+        // Apply search query if present
+        if (searchQuery.trim()) {
+          const query = searchQuery.toLowerCase().trim();
+          
+          if (filterType === 'title') {
+            filtered = filtered.filter(podcast => 
+              podcast.title.toLowerCase().includes(query) || 
+              podcast.description.toLowerCase().includes(query)
+            );
+          } else if (filterType === 'creator') {
+            filtered = filtered.filter(podcast => 
+              podcast.username.toLowerCase().includes(query)
+            );
+          } else if (filterType === 'tag') {
+            filtered = filtered.filter(podcast => 
+              podcast.tags && podcast.tags.some(tag => tag.toLowerCase().includes(query))
+            );
+          }
+        }
+        
+        return filtered;
+      };
+      
+      // Count upvotes for a specific podcast
+      const countUpvotes = (podcastId) => {
+        return upvotes.filter(upvote => upvote.podcastId === podcastId).length;
+      };
+      
+      // Check if current user upvoted a specific podcast
+      const hasUserUpvoted = (podcastId) => {
+        if (!currentUser) return false;
+        
+        return upvotes.some(
+          upvote => upvote.podcastId === podcastId && upvote.username === currentUser.username
+        );
+      };
+      
+      // Get the list of podcasts to display based on filters
+      const filteredPodcasts = useMemo(() => getFilteredPodcasts(), [
+        podcasts, upvotes, activeTab, searchQuery, filterType, currentUser
+      ]);
+      
       const renderGeneratingUsers = () => {
         if (generatingUsers.length === 0) return null;
         
@@ -1322,6 +1571,21 @@
             ))}
           </div>
         );
+      };
+      
+      // Get the tab counts
+      const getMyPodcastsCount = () => {
+        if (!currentUser) return 0;
+        return podcasts.filter(podcast => podcast.username === currentUser.username).length;
+      };
+      
+      const getUpvotedCount = () => {
+        if (!currentUser) return 0;
+        const upvotedIds = upvotes
+          .filter(upvote => upvote.username === currentUser.username)
+          .map(upvote => upvote.podcastId);
+        
+        return upvotedIds.length;
       };
       
       return (
@@ -1370,6 +1634,15 @@
                     <p><span className="guest">{playingPodcast.guest.name}</span>: {playingPodcast.guest.description}</p>
                   </div>
                 </div>
+                
+                {/* Display tags if available */}
+                {playingPodcast.tags && playingPodcast.tags.length > 0 && (
+                  <div>
+                    {playingPodcast.tags.map((tag, index) => (
+                      <span key={index} className="tag">{tag}</span>
+                    ))}
+                  </div>
+                )}
                 
                 {playingPodcast.speakerAvatars && (
                   <div className="avatars-container">
@@ -1464,10 +1737,59 @@
           
           <div className="podcasts-list">
             <h2>Podcast Library</h2>
-            {podcasts.length === 0 ? (
-              <p className="status">No podcasts have been generated yet. Be the first!</p>
+            
+            {/* Tab navigation */}
+            <div className="podcast-tabs">
+              <div 
+                className={`podcast-tab ${activeTab === 'all' ? 'active' : ''}`}
+                onClick={() => setActiveTab('all')}
+              >
+                All Podcasts <span className="badge-count">{podcasts.length}</span>
+              </div>
+              
+              <div 
+                className={`podcast-tab ${activeTab === 'my-podcasts' ? 'active' : ''}`}
+                onClick={() => setActiveTab('my-podcasts')}
+              >
+                My Podcasts <span className="badge-count">{getMyPodcastsCount()}</span>
+              </div>
+              
+              <div 
+                className={`podcast-tab ${activeTab === 'upvoted' ? 'active' : ''}`}
+                onClick={() => setActiveTab('upvoted')}
+              >
+                Upvoted <span className="badge-count">{getUpvotedCount()}</span>
+              </div>
+            </div>
+            
+            {/* Search and filter bar */}
+            <div className="search-bar">
+              <input
+                type="text"
+                placeholder="Search podcasts..."
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+              />
+              
+              <select 
+                value={filterType}
+                onChange={(e) => setFilterType(e.target.value)}
+              >
+                <option value="title">Search by Title</option>
+                <option value="creator">Search by Creator</option>
+                <option value="tag">Search by Tag</option>
+              </select>
+            </div>
+            
+            {/* Display podcasts */}
+            {filteredPodcasts.length === 0 ? (
+              <p className="no-results">
+                {podcasts.length === 0 
+                  ? "No podcasts have been generated yet. Be the first!" 
+                  : "No podcasts match your current filters."}
+              </p>
             ) : (
-              podcasts.map(podcast => (
+              filteredPodcasts.map(podcast => (
                 <div 
                   key={podcast.id} 
                   className={`podcast-entry ${playingPodcast?.id === podcast.id ? 'now-playing' : ''}`}
@@ -1475,8 +1797,40 @@
                 >
                   <h3>{podcast.title}</h3>
                   <p>{podcast.description}</p>
-                  <small>Created by: {podcast.username}</small>
+                  
+                  <div className="creator-info">
+                    <img 
+                      src={`https://images.websim.ai/avatar/${podcast.username}`} 
+                      alt={podcast.username}
+                      className="creator-avatar"
+                    />
+                    <span className="creator-name">{podcast.username}</span>
+                  </div>
+                  
+                  {/* Display tags */}
+                  {podcast.tags && podcast.tags.length > 0 && (
+                    <div>
+                      {podcast.tags.map((tag, index) => (
+                        <span key={index} className="tag">{tag}</span>
+                      ))}
+                    </div>
+                  )}
+                  
+                  {/* Show image count if available */}
                   {podcast.images && <small> • {podcast.images.length} images</small>}
+                  
+                  {/* Upvote button */}
+                  <div 
+                    className={`upvote-button ${hasUserUpvoted(podcast.id) ? 'upvoted' : ''}`}
+                    onClick={(e) => handleUpvote(podcast, e)}
+                  >
+                    ▲
+                  </div>
+                  
+                  {/* Upvote count */}
+                  <div className={`upvote-count ${hasUserUpvoted(podcast.id) ? 'upvoted' : ''}`}>
+                    {countUpvotes(podcast.id)}
+                  </div>
                 </div>
               ))
             )}
