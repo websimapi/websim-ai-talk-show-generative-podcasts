@@ -522,6 +522,58 @@
       throw lastError;
     };
     
+    // Helper function to sanitize and parse JSON from LLM responses
+    const extractAndParseJSON = (jsonContent) => {
+      // First, try parsing as-is
+      try {
+        return JSON.parse(jsonContent);
+      } catch (e) {
+        console.log("Initial JSON parse failed, attempting to fix format...");
+        
+        // Try removing markdown code blocks
+        if (jsonContent.includes('```')) {
+          const cleanedContent = jsonContent.replace(/```json\s*/g, '').replace(/```\s*$/g, '').trim();
+          try {
+            return JSON.parse(cleanedContent);
+          } catch (e) {
+            console.log("Failed to parse after removing code blocks");
+          }
+        }
+        
+        // Try to extract JSON object using regex
+        try {
+          const jsonRegex = /\{[\s\S]*\}/;
+          const match = jsonContent.match(jsonRegex);
+          if (match) {
+            return JSON.parse(match[0]);
+          }
+        } catch (e) {
+          console.log("Failed to extract JSON with regex");
+        }
+        
+        // Try to fix common JSON formatting issues
+        try {
+          // Replace single quotes with double quotes
+          const fixedQuotes = jsonContent.replace(/'/g, '"');
+          return JSON.parse(fixedQuotes);
+        } catch (e) {
+          console.log("Failed to fix quotes");
+        }
+        
+        try {
+          // Try to handle unescaped quotes in strings
+          const fixedContent = jsonContent.replace(/:\s*"([^"]*)"/g, function(match, p1) {
+            return ': "' + p1.replace(/"/g, '\\"') + '"';
+          });
+          return JSON.parse(fixedContent);
+        } catch (e) {
+          console.log("Failed to fix unescaped quotes");
+        }
+        
+        throw new Error("Could not parse JSON after multiple recovery attempts");
+      }
+    };
+    
     // Function to select diverse voices for podcast speakers
     const selectDiverseVoices = () => {
       // Available language codes
@@ -543,6 +595,13 @@
         hostVoice: `${hostLang}-male`,
         guestVoice: `${guestLang}-female`
       };
+    };
+    
+    // Function to generate tags from podcast metadata
+    const generateTags = (title, description, topic) => {
+      // Implement your tag generation logic here
+      // For now, just return an empty array
+      return [];
     };
     
     function App() {
@@ -871,7 +930,9 @@
                     ]
                   }
                   
-                  Make the conversation natural, educational and entertaining. Include some humor, facts, and good questions.`
+                  Make the conversation natural, educational and entertaining. Include some humor, facts, and good questions.
+                  
+                  IMPORTANT: Ensure you return ONLY valid JSON. Do not include any explanatory text outside the JSON object. Do not use markdown formatting or code block syntax.`
                 }
               ],
               json: true
@@ -879,12 +940,9 @@
           });
           
           let jsonContent = scriptCompletion.content;
-          if (jsonContent.includes('```')) {
-            jsonContent = jsonContent.replace(/```json\s*/g, '').replace(/```\s*$/g, '').trim();
-          }
           
           try {
-            const scriptData = JSON.parse(jsonContent);
+            const scriptData = extractAndParseJSON(jsonContent);
             setCurrentScript(scriptData);
             
             room.updatePresence({
@@ -982,114 +1040,146 @@
             
           } catch (jsonError) {
             console.error('Error parsing JSON:', jsonError);
-            setStatus('Error parsing script data. Retrying with fixed format...');
+            setStatus('Failed to parse script data. Generating a simplified version...');
+            
+            // Fallback to a more structured approach with explicit format
+            const fallbackScript = await retryOperation(async () => {
+              return websim.chat.completions.create({
+                messages: [
+                  {
+                    role: "system",
+                    content: `Generate a simplified podcast script for the topic: "${topic}".
+                    Format your response using this EXACT JSON structure and nothing else:
+                    {
+                      "title": "A short title",
+                      "description": "A brief description",
+                      "host": {
+                        "name": "Host Name",
+                        "description": "Host description"
+                      },
+                      "guest": {
+                        "name": "Guest Name",
+                        "description": "Guest description"
+                      },
+                      "script": [
+                        {"speaker": "host", "text": "Line 1"},
+                        {"speaker": "guest", "text": "Line 2"},
+                        {"speaker": "host", "text": "Line 3"},
+                        {"speaker": "guest", "text": "Line 4"},
+                        {"speaker": "host", "text": "Line 5"},
+                        {"speaker": "guest", "text": "Line 6"},
+                        {"speaker": "host", "text": "Line 7"},
+                        {"speaker": "guest", "text": "Line 8"},
+                        {"speaker": "host", "text": "Line 9"},
+                        {"speaker": "guest", "text": "Line 10"}
+                      ]
+                    }`
+                  }
+                ],
+                json: true
+              });
+            });
             
             try {
-              const jsonMatch = jsonContent.match(/\{[\s\S]*\}/);
-              if (jsonMatch) {
-                const extractedJson = jsonMatch[0];
-                const scriptData = JSON.parse(extractedJson);
+              const fallbackData = extractAndParseJSON(fallbackScript.content);
+              setCurrentScript(fallbackData);
+              
+              room.updatePresence({
+                generationId: genId,
+                progress: 10,
+                topic: topic
+              });
+              
+              const speakerAvatars = await generateSpeakerAvatars(fallbackData.host, fallbackData.guest);
+              
+              room.updatePresence({
+                generationId: genId,
+                progress: 15,
+                topic: topic
+              });
+              
+              const imageDescriptions = await generateImageDescriptions(fallbackData.script);
+              
+              room.updatePresence({
+                generationId: genId,
+                progress: 20,
+                topic: topic
+              });
+              
+              const images = await generateImages(imageDescriptions);
+              
+              room.updatePresence({
+                generationId: genId,
+                progress: 30,
+                topic: topic
+              });
+              
+              setStatus('Generating voice for host...');
+              
+              const tracks = [];
+              let progressIncrement = 60 / fallbackData.script.length;
+              
+              // Select diverse voices for the speakers
+              const { hostVoice, guestVoice } = selectDiverseVoices();
+              
+              for (let i = 0; i < fallbackData.script.length; i++) {
+                const line = fallbackData.script[i];
+                const voice = line.speaker === 'host' ? hostVoice : guestVoice;
                 
-                setCurrentScript(scriptData);
+                setStatus(`Generating voice for ${line.speaker} (${i+1}/${fallbackData.script.length})...`);
                 
-                room.updatePresence({
-                  generationId: genId,
-                  progress: 10,
-                  topic: topic
-                });
-                
-                const speakerAvatars = await generateSpeakerAvatars(scriptData.host, scriptData.guest);
-                
-                room.updatePresence({
-                  generationId: genId,
-                  progress: 15,
-                  topic: topic
-                });
-                
-                const imageDescriptions = await generateImageDescriptions(scriptData.script);
-                
-                room.updatePresence({
-                  generationId: genId,
-                  progress: 20,
-                  topic: topic
-                });
-                
-                const images = await generateImages(imageDescriptions);
-                
-                room.updatePresence({
-                  generationId: genId,
-                  progress: 30,
-                  topic: topic
-                });
-                
-                setStatus('Generating voice for host...');
-                
-                const tracks = [];
-                let progressIncrement = 60 / scriptData.script.length;
-                
-                // Select diverse voices for the speakers
-                const { hostVoice, guestVoice } = selectDiverseVoices();
-                
-                for (let i = 0; i < scriptData.script.length; i++) {
-                  const line = scriptData.script[i];
-                  const voice = line.speaker === 'host' ? hostVoice : guestVoice;
-                  
-                  setStatus(`Generating voice for ${line.speaker} (${i+1}/${scriptData.script.length})...`);
-                  
-                  const ttsResult = await retryOperation(async () => {
-                    setStatus(`Generating voice for ${line.speaker} (${i+1}/${scriptData.script.length})... (Attempting)`);
-                    return websim.textToSpeech({
-                      text: line.text,
-                      voice: voice
-                    });
-                  });
-                  
-                  tracks.push({
-                    speaker: line.speaker,
+                const ttsResult = await retryOperation(async () => {
+                  setStatus(`Generating voice for ${line.speaker} (${i+1}/${fallbackData.script.length})... (Attempting)`);
+                  return websim.textToSpeech({
                     text: line.text,
-                    audioUrl: ttsResult.url
+                    voice: voice
                   });
-                  
-                  room.updatePresence({
-                    generationId: genId,
-                    progress: 30 + (i + 1) * progressIncrement,
-                    topic: topic
-                  });
-                }
-                
-                setStatus('Saving podcast...');
-                
-                const podcastData = {
-                  title: scriptData.title,
-                  description: scriptData.description,
-                  topic: topic,
-                  host: scriptData.host,
-                  guest: scriptData.guest,
-                  script: scriptData.script,
-                  tracks: tracks,
-                  images: images,
-                  speakerAvatars: speakerAvatars,
-                  tags: generateTags(scriptData.title, scriptData.description, topic),
-                  voiceInfo: {
-                    hostVoice: hostVoice,
-                    guestVoice: guestVoice
-                  }
-                };
-                
-                const savedPodcast = await retryOperation(async () => {
-                  setStatus('Saving podcast... (Attempting)');
-                  return room.collection(PODCAST_TYPE).create(podcastData);
                 });
                 
-                setStatus('Podcast generated successfully!');
+                tracks.push({
+                  speaker: line.speaker,
+                  text: line.text,
+                  audioUrl: ttsResult.url
+                });
                 
-                handlePlayPodcast(savedPodcast);
-              } else {
-                throw new Error('Could not extract valid JSON');
+                room.updatePresence({
+                  generationId: genId,
+                  progress: 30 + (i + 1) * progressIncrement,
+                  topic: topic
+                });
               }
-            } catch (fixError) {
-              console.error('Failed to fix JSON:', fixError);
-              throw new Error('Could not parse script data after multiple attempts');
+              
+              setStatus('Saving podcast...');
+              
+              const podcastData = {
+                title: fallbackData.title,
+                description: fallbackData.description,
+                topic: topic,
+                host: fallbackData.host,
+                guest: fallbackData.guest,
+                script: fallbackData.script,
+                tracks: tracks,
+                images: images,
+                speakerAvatars: speakerAvatars,
+                tags: generateTags(fallbackData.title, fallbackData.description, topic),
+                voiceInfo: {
+                  hostVoice: hostVoice,
+                  guestVoice: guestVoice
+                }
+              };
+              
+              const savedPodcast = await retryOperation(async () => {
+                setStatus('Saving podcast... (Attempting)');
+                return room.collection(PODCAST_TYPE).create(podcastData);
+              });
+              
+              setStatus('Podcast generated successfully!');
+              
+              handlePlayPodcast(savedPodcast);
+              
+            } catch (fallbackError) {
+              console.error('Failed to generate fallback script:', fallbackError);
+              throw new Error('Failed to generate podcast after multiple attempts');
             }
           }
           
@@ -1192,7 +1282,9 @@
                     ]
                   }
                   
-                  Make the conversation natural, educational and entertaining. Include some humor, facts, and good questions.`
+                  Make the conversation natural, educational and entertaining. Include some humor, facts, and good questions.
+                  
+                  IMPORTANT: Ensure you return ONLY valid JSON. Do not include any explanatory text outside the JSON object. Do not use markdown formatting or code block syntax.`
                 }
               ],
               json: true
@@ -1200,12 +1292,9 @@
           });
           
           let jsonContent = scriptCompletion.content;
-          if (jsonContent.includes('```')) {
-            jsonContent = jsonContent.replace(/```json\s*/g, '').replace(/```\s*$/g, '').trim();
-          }
           
           try {
-            const scriptData = JSON.parse(jsonContent);
+            const scriptData = extractAndParseJSON(jsonContent);
             setCurrentScript(scriptData);
             
             const speakerAvatars = await generateSpeakerAvatars(scriptData.host, scriptData.guest);
