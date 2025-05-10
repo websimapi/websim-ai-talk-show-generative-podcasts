@@ -613,23 +613,37 @@
             
             setStatus('Generating voice for host...');
             
-            // Generate TTS for each dialogue line
-            const tracks = [];
-            let progressIncrement = 60 / scriptData.script.length;
+            // Generate voices based on character genders with language variation
+            const getVoiceForSpeaker = (gender, isSameGender, isHost) => {
+              if (!isSameGender) {
+                // If speakers have different genders, use standard voices
+                return gender === 'female' ? "en-female" : "en-male";
+              }
+              
+              // If same gender, differentiate with language/accent
+              if (isHost) {
+                return gender === 'female' ? "en-female" : "en-male"; // Host gets standard voice
+              } else {
+                // Guest gets different accent when same gender
+                const femaleVoices = ["en-female-2", "fr-female", "de-female", "es-female", "it-female"];
+                const maleVoices = ["en-male-2", "fr-male", "de-male", "es-male", "it-male"];
+                
+                // Pick a voice consistently based on guest name
+                const guestName = scriptData.guest.name;
+                const nameSum = [...guestName].reduce((sum, char) => sum + char.charCodeAt(0), 0);
+                const voiceIndex = nameSum % (gender === 'female' ? femaleVoices.length : maleVoices.length);
+                
+                return gender === 'female' ? femaleVoices[voiceIndex] : maleVoices[voiceIndex];
+              }
+            };
             
-            // Generate voices based on character genders
-            const hostVoice = scriptData.host.gender === 'female' ? "en-female" : "en-male";
-            const guestVoice = scriptData.guest.gender === 'female' ? "en-female" : "en-male";
-            
-            // Add accent variation if host and guest have the same gender
-            const hostAccent = scriptData.host.gender === 'female' ? "en-female" : "en-male";
-            const guestAccent = scriptData.host.gender === scriptData.guest.gender 
-              ? (scriptData.host.gender === 'female' ? "en-female-2" : "en-male-2") 
-              : (scriptData.guest.gender === 'female' ? "en-female" : "en-male");
+            const isSameGender = scriptData.host.gender === scriptData.guest.gender;
             
             for (let i = 0; i < scriptData.script.length; i++) {
               const line = scriptData.script[i];
-              const voice = line.speaker === 'host' ? hostAccent : guestAccent;
+              const isHost = line.speaker === 'host';
+              const gender = isHost ? scriptData.host.gender : scriptData.guest.gender;
+              const voice = getVoiceForSpeaker(gender, isSameGender, isHost);
               
               setStatus(`Generating voice for ${line.speaker} (${i+1}/${scriptData.script.length})...`);
               
@@ -851,23 +865,40 @@
             
             setStatus('Generating voice for host...');
             
-            // Generate TTS for each dialogue line with retry
+            // Generate voices based on character genders with language variation
+            const getVoiceForSpeaker = (gender, isSameGender, isHost) => {
+              if (!isSameGender) {
+                // If speakers have different genders, use standard voices
+                return gender === 'female' ? "en-female" : "en-male";
+              }
+              
+              // If same gender, differentiate with language/accent
+              if (isHost) {
+                return gender === 'female' ? "en-female" : "en-male"; // Host gets standard voice
+              } else {
+                // Guest gets different accent when same gender
+                const femaleVoices = ["en-female-2", "fr-female", "de-female", "es-female", "it-female"];
+                const maleVoices = ["en-male-2", "fr-male", "de-male", "es-male", "it-male"];
+                
+                // Pick a voice consistently based on guest name
+                const guestName = scriptData.guest.name;
+                const nameSum = [...guestName].reduce((sum, char) => sum + char.charCodeAt(0), 0);
+                const voiceIndex = nameSum % (gender === 'female' ? femaleVoices.length : maleVoices.length);
+                
+                return gender === 'female' ? femaleVoices[voiceIndex] : maleVoices[voiceIndex];
+              }
+            };
+            
+            const isSameGender = scriptData.host.gender === scriptData.guest.gender;
+            
             const tracks = [];
             let progressIncrement = 60 / scriptData.script.length;
             
-            // Generate voices based on character genders
-            const hostVoice = scriptData.host.gender === 'female' ? "en-female" : "en-male";
-            const guestVoice = scriptData.guest.gender === 'female' ? "en-female" : "en-male";
-            
-            // Add accent variation if host and guest have the same gender
-            const hostAccent = scriptData.host.gender === 'female' ? "en-female" : "en-male";
-            const guestAccent = scriptData.host.gender === scriptData.guest.gender 
-              ? (scriptData.host.gender === 'female' ? "en-female-2" : "en-male-2") 
-              : (scriptData.guest.gender === 'female' ? "en-female" : "en-male");
-            
             for (let i = 0; i < scriptData.script.length; i++) {
               const line = scriptData.script[i];
-              const voice = line.speaker === 'host' ? hostAccent : guestAccent;
+              const isHost = line.speaker === 'host';
+              const gender = isHost ? scriptData.host.gender : scriptData.guest.gender;
+              const voice = getVoiceForSpeaker(gender, isSameGender, isHost);
               
               setStatus(`Generating voice for ${line.speaker} (${i+1}/${scriptData.script.length})...`);
               
@@ -1017,6 +1048,9 @@
       const toggleCaption = () => {
         setShowImageCaption(!showImageCaption);
       };
+      
+      const tracks = [];
+      let progressIncrement = 60 / scriptData.script.length;
       
       return (
         <div className="container">
