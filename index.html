@@ -248,6 +248,36 @@
     .progress-dot.active {
       background: #1DB954;
     }
+    
+    /* New styles for multiple generating users */
+    .generating-users-container {
+      background: #282828;
+      padding: 15px;
+      border-radius: 10px;
+      margin-bottom: 15px;
+    }
+    
+    .generating-user {
+      background: #3E3E3E;
+      padding: 10px;
+      margin-bottom: 10px;
+      border-radius: 5px;
+    }
+    
+    .progress-bar {
+      width: 100%;
+      height: 10px;
+      background: #3E3E3E;
+      border-radius: 5px;
+      margin-top: 5px;
+    }
+    
+    .progress-fill {
+      height: 100%;
+      background: #1DB954;
+      border-radius: 5px;
+      transition: width 0.3s ease;
+    }
   </style>
   <script src="https://cdn.jsdelivr.net/npm/react@18/umd/react.development.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/react-dom@18/umd/react-dom.development.js"></script>
@@ -291,7 +321,7 @@
       const [room, setRoom] = useState(null);
       const [topic, setTopic] = useState('');
       const [isGenerating, setIsGenerating] = useState(false);
-      const [generatingUser, setGeneratingUser] = useState(null);
+      const [generatingUsers, setGeneratingUsers] = useState({});
       const [currentScript, setCurrentScript] = useState(null);
       const [playingPodcast, setPlayingPodcast] = useState(null);
       const [currentTrackIndex, setCurrentTrackIndex] = useState(0);
@@ -315,22 +345,25 @@
           setCurrentUser(newRoom.peers[newRoom.clientId]);
           setUsers(newRoom.peers);
           
-          // Subscribe to presence updates to track who's generating
+          // Subscribe to presence updates to track all generating users
           newRoom.subscribePresence((presence) => {
-            const generatingUserEntry = Object.entries(presence).find(([_, data]) => data.isGenerating);
-            if (generatingUserEntry) {
-              const [clientId, data] = generatingUserEntry;
-              setGeneratingUser({
-                clientId,
-                username: newRoom.peers[clientId]?.username,
-                progress: data.progress || 0,
-                topic: data.topic || ''
-              });
-              setIsGenerating(true);
-            } else {
-              setGeneratingUser(null);
-              setIsGenerating(false);
-            }
+            // Find all users who are generating
+            const generatingUsersMap = {};
+            Object.entries(presence).forEach(([clientId, data]) => {
+              if (data.isGenerating) {
+                generatingUsersMap[clientId] = {
+                  clientId,
+                  username: newRoom.peers[clientId]?.username,
+                  progress: data.progress || 0,
+                  topic: data.topic || ''
+                };
+              }
+            });
+            
+            setGeneratingUsers(generatingUsersMap);
+            
+            // Check if current user is generating
+            setIsGenerating(presence[newRoom.clientId]?.isGenerating || false);
             
             // Check for playback status
             const playbackEntry = Object.entries(presence).find(([_, data]) => data.isPlaying);
@@ -519,10 +552,10 @@
       
       // Generate a podcast
       const generatePodcast = async () => {
-        if (!room || !topic.trim() || isGenerating) return;
+        if (!room || !topic.trim()) return;
         
         try {
-          // Mark as generating
+          // Mark current user as generating (but don't disable others from generating)
           setIsGenerating(true);
           room.updatePresence({
             isGenerating: true,
@@ -552,13 +585,11 @@
                     "description": "Brief description of the podcast",
                     "host": {
                       "name": "Host Name",
-                      "description": "Brief description of the host",
-                      "gender": "male or female"
+                      "description": "Brief description of the host"
                     },
                     "guest": {
                       "name": "Guest Name",
-                      "description": "Brief description of the guest and their expertise",
-                      "gender": "male or female"
+                      "description": "Brief description of the guest and their expertise"
                     },
                     "script": [
                       {"speaker": "host", "text": "Welcome to the show!"},
@@ -613,40 +644,17 @@
             
             setStatus('Generating voice for host...');
             
-            // Generate voices based on character genders with language variation
-            const getVoiceForSpeaker = (gender, isSameGender, isHost) => {
-              if (!isSameGender) {
-                // If speakers have different genders, use standard voices
-                return gender === 'female' ? "en-female" : "en-male";
-              }
-              
-              // If same gender, differentiate with language/accent
-              if (isHost) {
-                return gender === 'female' ? "en-female" : "en-male"; // Host gets standard voice
-              } else {
-                // Guest gets different accent when same gender
-                const femaleVoices = ["en-female-2", "fr-female", "de-female", "es-female", "it-female"];
-                const maleVoices = ["en-male-2", "fr-male", "de-male", "es-male", "it-male"];
-                
-                // Pick a voice consistently based on guest name
-                const guestName = scriptData.guest.name;
-                const nameSum = [...guestName].reduce((sum, char) => sum + char.charCodeAt(0), 0);
-                const voiceIndex = nameSum % (gender === 'female' ? femaleVoices.length : maleVoices.length);
-                
-                return gender === 'female' ? femaleVoices[voiceIndex] : maleVoices[voiceIndex];
-              }
-            };
-            
-            const isSameGender = scriptData.host.gender === scriptData.guest.gender;
-            
+            // Generate TTS for each dialogue line
             const tracks = [];
             let progressIncrement = 60 / scriptData.script.length;
             
+            // Generate a host voice
+            const hostVoice = "en-male";
+            const guestVoice = "en-female";
+            
             for (let i = 0; i < scriptData.script.length; i++) {
               const line = scriptData.script[i];
-              const isHost = line.speaker === 'host';
-              const gender = isHost ? scriptData.host.gender : scriptData.guest.gender;
-              const voice = getVoiceForSpeaker(gender, isSameGender, isHost);
+              const voice = line.speaker === 'host' ? hostVoice : guestVoice;
               
               setStatus(`Generating voice for ${line.speaker} (${i+1}/${scriptData.script.length})...`);
               
@@ -806,13 +814,11 @@
                     "description": "Brief description of the podcast",
                     "host": {
                       "name": "Host Name",
-                      "description": "Brief description of the host",
-                      "gender": "male or female"
+                      "description": "Brief description of the host"
                     },
                     "guest": {
                       "name": "Guest Name",
-                      "description": "Brief description of the guest and their expertise",
-                      "gender": "male or female"
+                      "description": "Brief description of the guest and their expertise"
                     },
                     "script": [
                       {"speaker": "host", "text": "Welcome to the show!"},
@@ -868,40 +874,17 @@
             
             setStatus('Generating voice for host...');
             
-            // Generate voices based on character genders with language variation
-            const getVoiceForSpeaker = (gender, isSameGender, isHost) => {
-              if (!isSameGender) {
-                // If speakers have different genders, use standard voices
-                return gender === 'female' ? "en-female" : "en-male";
-              }
-              
-              // If same gender, differentiate with language/accent
-              if (isHost) {
-                return gender === 'female' ? "en-female" : "en-male"; // Host gets standard voice
-              } else {
-                // Guest gets different accent when same gender
-                const femaleVoices = ["en-female-2", "fr-female", "de-female", "es-female", "it-female"];
-                const maleVoices = ["en-male-2", "fr-male", "de-male", "es-male", "it-male"];
-                
-                // Pick a voice consistently based on guest name
-                const guestName = scriptData.guest.name;
-                const nameSum = [...guestName].reduce((sum, char) => sum + char.charCodeAt(0), 0);
-                const voiceIndex = nameSum % (gender === 'female' ? femaleVoices.length : maleVoices.length);
-                
-                return gender === 'female' ? femaleVoices[voiceIndex] : maleVoices[voiceIndex];
-              }
-            };
-            
-            const isSameGender = scriptData.host.gender === scriptData.guest.gender;
-            
+            // Generate TTS for each dialogue line with retry
             const tracks = [];
             let progressIncrement = 60 / scriptData.script.length;
             
+            // Generate a host voice
+            const hostVoice = "en-male";
+            const guestVoice = "en-female";
+            
             for (let i = 0; i < scriptData.script.length; i++) {
               const line = scriptData.script[i];
-              const isHost = line.speaker === 'host';
-              const gender = isHost ? scriptData.host.gender : scriptData.guest.gender;
-              const voice = getVoiceForSpeaker(gender, isSameGender, isHost);
+              const voice = line.speaker === 'host' ? hostVoice : guestVoice;
               
               setStatus(`Generating voice for ${line.speaker} (${i+1}/${scriptData.script.length})...`);
               
@@ -1077,14 +1060,26 @@
             >
               {isGenerating ? 'Generating...' : 'Generate Podcast'}
             </button>
-            {generatingUser && generatingUser.clientId !== room?.clientId && (
-              <div className="status">
-                {generatingUser.username} is currently generating a podcast on: "{generatingUser.topic}"
-                <div style={{ width: '100%', height: '10px', background: '#3E3E3E', borderRadius: '5px', marginTop: '5px' }}>
-                  <div style={{ width: `${generatingUser.progress}%`, height: '100%', background: '#1DB954', borderRadius: '5px' }}></div>
-                </div>
+            
+            {/* Display all generating users */}
+            {Object.keys(generatingUsers).length > 0 && (
+              <div className="generating-users-container">
+                <h3>Currently Generating ({Object.keys(generatingUsers).length})</h3>
+                {Object.values(generatingUsers).map(user => (
+                  <div key={user.clientId} className="generating-user">
+                    <p>
+                      <strong>{user.username}</strong> is generating: 
+                      <em> "{user.topic}"</em> 
+                      ({user.progress.toFixed(0)}% complete)
+                    </p>
+                    <div className="progress-bar">
+                      <div className="progress-fill" style={{ width: `${user.progress}%` }}></div>
+                    </div>
+                  </div>
+                ))}
               </div>
             )}
+            
             <div className="status">{status}</div>
           </div>
           
