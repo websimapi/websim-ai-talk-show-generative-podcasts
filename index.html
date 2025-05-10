@@ -890,7 +890,15 @@
             mediaRecorder.onstop = async () => {
               const audioBlob = new Blob(hostAudioChunksRef.current, { type: 'audio/wav' });
               
+              if (audioBlob.size < 50 * 1024) {
+                setStatus("Voice sample too short. Please record at least 5 seconds.");
+                setIsRecordingHost(false);
+                stream.getTracks().forEach(track => track.stop());
+                return;
+              }
+              
               try {
+                setStatus("Processing host voice sample...");
                 const url = await websim.upload(audioBlob);
                 setHostVoice({ url, name: "Custom Voice" });
                 setStatus("Host voice sample uploaded successfully");
@@ -913,7 +921,15 @@
             mediaRecorder.onstop = async () => {
               const audioBlob = new Blob(guestAudioChunksRef.current, { type: 'audio/wav' });
               
+              if (audioBlob.size < 50 * 1024) {
+                setStatus("Voice sample too short. Please record at least 5 seconds.");
+                setIsRecordingGuest(false);
+                stream.getTracks().forEach(track => track.stop());
+                return;
+              }
+              
               try {
+                setStatus("Processing guest voice sample...");
                 const url = await websim.upload(audioBlob);
                 setGuestVoice({ url, name: "Custom Voice" });
                 setStatus("Guest voice sample uploaded successfully");
@@ -962,7 +978,12 @@
           return;
         }
         
+        if (file.size > 3 * 1024 * 1024) {
+          setStatus("Warning: Large file size may affect voice cloning quality. Best results with files under 3MB.");
+        }
+        
         try {
+          setStatus(`Uploading ${isHost ? 'host' : 'guest'} voice sample...`);
           const url = await websim.upload(file);
           
           if (isHost) {
@@ -1190,9 +1211,9 @@
             const tracks = [];
             let progressIncrement = 60 / scriptData.script.length;
             
-            // Use custom voices if provided, otherwise default voices
-            const hostVoiceOption = hostVoice.url ? { sample_url: hostVoice.url } : { voice: "en-male" };
-            const guestVoiceOption = guestVoice.url ? { sample_url: guestVoice.url } : { voice: "en-female" };
+            // Fix: Update how we pass voice samples to the TTS API
+            const hostVoiceOption = hostVoice.url ? { voice_sample: hostVoice.url } : { voice: "en-US-Standard-B" };
+            const guestVoiceOption = guestVoice.url ? { voice_sample: guestVoice.url } : { voice: "en-US-Standard-A" };
             
             for (let i = 0; i < scriptData.script.length; i++) {
               const line = scriptData.script[i];
@@ -1204,7 +1225,7 @@
                 setStatus(`Generating voice for ${line.speaker} (${i+1}/${scriptData.script.length})... (Attempting)`);
                 return websim.textToSpeech({
                   text: line.text,
-                  ...voiceOption
+                  ...(voiceOption.voice_sample ? { voice_sample: voiceOption.voice_sample } : { voice: voiceOption.voice })
                 });
               });
               
@@ -1296,9 +1317,9 @@
                 const tracks = [];
                 let progressIncrement = 60 / scriptData.script.length;
                 
-                // Use custom voices if provided, otherwise default voices
-                const hostVoiceOption = hostVoice.url ? { sample_url: hostVoice.url } : { voice: "en-male" };
-                const guestVoiceOption = guestVoice.url ? { sample_url: guestVoice.url } : { voice: "en-female" };
+                // Fix: Update how we pass voice samples to the TTS API
+                const hostVoiceOption = hostVoice.url ? { voice_sample: hostVoice.url } : { voice: "en-US-Standard-B" };
+                const guestVoiceOption = guestVoice.url ? { voice_sample: guestVoice.url } : { voice: "en-US-Standard-A" };
                 
                 for (let i = 0; i < scriptData.script.length; i++) {
                   const line = scriptData.script[i];
@@ -1310,7 +1331,7 @@
                     setStatus(`Generating voice for ${line.speaker} (${i+1}/${scriptData.script.length})... (Attempting)`);
                     return websim.textToSpeech({
                       text: line.text,
-                      ...voiceOption
+                      ...(voiceOption.voice_sample ? { voice_sample: voiceOption.voice_sample } : { voice: voiceOption.voice })
                     });
                   });
                   
@@ -1384,21 +1405,6 @@
           setIsGenerating(false);
           setGenerationId(null);
         }
-      };
-      
-      // Generate tags from podcast content
-      const generateTags = (title, description, topic) => {
-        const combinedText = `${title} ${description} ${topic}`.toLowerCase();
-        
-        // Generate tags from common keywords
-        const possibleTags = [
-          'ai', 'technology', 'science', 'history', 'future', 'space', 
-          'psychology', 'health', 'business', 'education', 'philosophy',
-          'art', 'music', 'gaming', 'entertainment', 'culture', 'politics',
-          'environment', 'nature', 'society', 'innovation', 'ethics'
-        ];
-        
-        return possibleTags.filter(tag => combinedText.includes(tag));
       };
       
       // Auto-generate a podcast with images
@@ -1522,9 +1528,9 @@
             const tracks = [];
             let progressIncrement = 60 / scriptData.script.length;
             
-            // Use default voices for auto-generation
-            const hostVoiceOption = { voice: "en-male" };
-            const guestVoiceOption = { voice: "en-female" };
+            // Fix: Update how we pass voice samples to the TTS API
+            const hostVoiceOption = { voice: "en-US-Standard-B" };
+            const guestVoiceOption = { voice: "en-US-Standard-A" };
             
             for (let i = 0; i < scriptData.script.length; i++) {
               const line = scriptData.script[i];
@@ -1536,7 +1542,7 @@
                 setStatus(`Generating voice for ${line.speaker} (${i+1}/${scriptData.script.length})... (Attempting)`);
                 return websim.textToSpeech({
                   text: line.text,
-                  ...voiceOption
+                  ...(voiceOption.voice_sample ? { voice_sample: voiceOption.voice_sample } : { voice: voiceOption.voice })
                 });
               });
               
@@ -1622,9 +1628,9 @@
                 const tracks = [];
                 let progressIncrement = 60 / scriptData.script.length;
                 
-                // Use default voices for auto-generation
-                const hostVoiceOption = { voice: "en-male" };
-                const guestVoiceOption = { voice: "en-female" };
+                // Fix: Update how we pass voice samples to the TTS API
+                const hostVoiceOption = { voice: "en-US-Standard-B" };
+                const guestVoiceOption = { voice: "en-US-Standard-A" };
                 
                 for (let i = 0; i < scriptData.script.length; i++) {
                   const line = scriptData.script[i];
@@ -1636,7 +1642,7 @@
                     setStatus(`Generating voice for ${line.speaker} (${i+1}/${scriptData.script.length})... (Attempting)`);
                     return websim.textToSpeech({
                       text: line.text,
-                      ...voiceOption
+                      ...(voiceOption.voice_sample ? { voice_sample: voiceOption.voice_sample } : { voice: voiceOption.voice })
                     });
                   });
                   
