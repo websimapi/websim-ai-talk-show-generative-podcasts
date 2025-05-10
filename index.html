@@ -621,9 +621,15 @@
             const hostVoice = scriptData.host.gender === 'female' ? "en-female" : "en-male";
             const guestVoice = scriptData.guest.gender === 'female' ? "en-female" : "en-male";
             
+            // Add accent variation if host and guest have the same gender
+            const hostAccent = scriptData.host.gender === 'female' ? "en-female" : "en-male";
+            const guestAccent = scriptData.host.gender === scriptData.guest.gender 
+              ? (scriptData.host.gender === 'female' ? "en-female-2" : "en-male-2") 
+              : (scriptData.guest.gender === 'female' ? "en-female" : "en-male");
+            
             for (let i = 0; i < scriptData.script.length; i++) {
               const line = scriptData.script[i];
-              const voice = line.speaker === 'host' ? hostVoice : guestVoice;
+              const voice = line.speaker === 'host' ? hostAccent : guestAccent;
               
               setStatus(`Generating voice for ${line.speaker} (${i+1}/${scriptData.script.length})...`);
               
@@ -853,9 +859,15 @@
             const hostVoice = scriptData.host.gender === 'female' ? "en-female" : "en-male";
             const guestVoice = scriptData.guest.gender === 'female' ? "en-female" : "en-male";
             
+            // Add accent variation if host and guest have the same gender
+            const hostAccent = scriptData.host.gender === 'female' ? "en-female" : "en-male";
+            const guestAccent = scriptData.host.gender === scriptData.guest.gender 
+              ? (scriptData.host.gender === 'female' ? "en-female-2" : "en-male-2") 
+              : (scriptData.guest.gender === 'female' ? "en-female" : "en-male");
+            
             for (let i = 0; i < scriptData.script.length; i++) {
               const line = scriptData.script[i];
-              const voice = line.speaker === 'host' ? hostVoice : guestVoice;
+              const voice = line.speaker === 'host' ? hostAccent : guestAccent;
               
               setStatus(`Generating voice for ${line.speaker} (${i+1}/${scriptData.script.length})...`);
               
