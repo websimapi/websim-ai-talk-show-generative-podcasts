@@ -639,6 +639,9 @@
             
             const isSameGender = scriptData.host.gender === scriptData.guest.gender;
             
+            const tracks = [];
+            let progressIncrement = 60 / scriptData.script.length;
+            
             for (let i = 0; i < scriptData.script.length; i++) {
               const line = scriptData.script[i];
               const isHost = line.speaker === 'host';
@@ -1048,9 +1051,6 @@
       const toggleCaption = () => {
         setShowImageCaption(!showImageCaption);
       };
-      
-      const tracks = [];
-      let progressIncrement = 60 / scriptData.script.length;
       
       return (
         <div className="container">
