@@ -836,8 +836,8 @@
           console.log(`Attempt ${i + 1} failed. Retrying in ${delay/1000} seconds...`, error);
           lastError = error;
           
-          // Add a message to show retry attempt
-          setStatus(`Operation failed. Attempt ${i + 1}/${retries}. Retrying in ${delay/1000} seconds...`);
+          // The function doesn't have access to setStatus, so we'll log to console instead
+          console.log(`Operation failed. Attempt ${i + 1}/${retries}. Retrying in ${delay/1000} seconds...`);
           
           // Wait before retrying with increased delay for each retry
           await new Promise(resolve => setTimeout(resolve, delay * (i + 1)));
