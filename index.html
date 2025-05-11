@@ -826,7 +826,7 @@
     };
     
     // Helper function to retry async operations with delay
-    const retryOperation = async (operation, retries = MAX_RETRIES, delay = RETRY_DELAY) => {
+    const retryOperation = async (operation, retries = 5, delay = 5000) => {
       let lastError;
       
       for (let i = 0; i < retries; i++) {
@@ -836,8 +836,11 @@
           console.log(`Attempt ${i + 1} failed. Retrying in ${delay/1000} seconds...`, error);
           lastError = error;
           
-          // Wait before retrying
-          await new Promise(resolve => setTimeout(resolve, delay));
+          // Add a message to show retry attempt
+          setStatus(`Operation failed. Attempt ${i + 1}/${retries}. Retrying in ${delay/1000} seconds...`);
+          
+          // Wait before retrying with increased delay for each retry
+          await new Promise(resolve => setTimeout(resolve, delay * (i + 1)));
         }
       }
       
