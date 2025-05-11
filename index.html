@@ -153,7 +153,6 @@
       cursor: pointer;
       transition: background 0.3s;
       position: relative;
-      word-break: break-word;
     }
     .podcast-entry:hover {
       background: #4E4E4E;
@@ -205,7 +204,7 @@
       display: flex;
       gap: 20px;
       margin-bottom: 15px;
-      flex-direction: column;
+      flex-wrap: wrap;
     }
     .podcast-metadata > div {
       flex: 1;
@@ -366,7 +365,6 @@
       display: flex;
       gap: 10px;
       margin-bottom: 15px;
-      flex-wrap: wrap;
     }
     
     .podcast-tab {
@@ -390,7 +388,6 @@
       display: flex;
       gap: 10px;
       margin-bottom: 15px;
-      flex-direction: column;
     }
     
     .search-bar input {
@@ -457,8 +454,6 @@
       align-items: center;
       gap: 8px;
       margin-top: 8px;
-      flex-wrap: wrap;
-      word-break: break-word;
     }
     
     .creator-avatar {
@@ -496,6 +491,7 @@
       background: #1a1a1a;
       padding: 15px;
       border-radius: 10px;
+      overflow: hidden;
     }
     
     .voice-upload-grid {
@@ -503,24 +499,12 @@
       grid-template-columns: 1fr 1fr;
       gap: 15px;
       margin-top: 10px;
+      width: 100%;
     }
     
     @media (max-width: 768px) {
       .voice-upload-grid {
         grid-template-columns: 1fr;
-      }
-      
-      /* Add responsive styles for smaller screens */
-      .podcast-tabs {
-        flex-wrap: wrap;
-      }
-      
-      .search-bar {
-        flex-direction: column;
-      }
-      
-      .podcast-metadata {
-        flex-direction: column;
       }
     }
     
@@ -528,6 +512,8 @@
       background: #3E3E3E;
       padding: 15px;
       border-radius: 8px;
+      width: 100%;
+      box-sizing: border-box;
     }
     
     .voice-upload-box h4 {
@@ -539,6 +525,7 @@
       display: flex;
       flex-direction: column;
       gap: 10px;
+      width: 100%;
     }
     
     .voice-sample-preview {
@@ -546,7 +533,7 @@
       align-items: center;
       gap: 10px;
       margin-top: 10px;
-      flex-wrap: wrap;
+      width: 100%;
     }
     
     .voice-sample-preview audio {
@@ -616,7 +603,6 @@
       top: 0;
       opacity: 0;
       cursor: pointer;
-      width: 100%;
     }
     
     .custom-file-upload {
@@ -658,6 +644,16 @@
       background: #1DB954;
       color: #000;
       margin-left: 5px;
+    }
+    
+    /* Add global box-sizing to prevent overflow issues */
+    * {
+      box-sizing: border-box;
+    }
+    
+    /* Ensure inputs and other controls don't overflow */
+    input, button, textarea, select, audio {
+      max-width: 100%;
     }
   </style>
   <script src="https://cdn.jsdelivr.net/npm/react@18/umd/react.development.js"></script>
