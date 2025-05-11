@@ -723,6 +723,18 @@
       throw lastError;
     };
     
+    // Add validation function to ensure alternating speakers
+    const validateScript = (script) => {
+      // Check if speakers are alternating properly
+      for (let i = 1; i < script.length; i++) {
+        if (script[i].speaker === script[i-1].speaker) {
+          // Fix the issue by changing current speaker
+          script[i].speaker = script[i].speaker === 'host' ? 'guest' : 'host';
+        }
+      }
+      return script;
+    };
+
     function App() {
       const [room, setRoom] = useState(null);
       const [topic, setTopic] = useState('');
@@ -1226,6 +1238,8 @@
           let scriptData;
           try {
             scriptData = JSON.parse(jsonContent);
+            // Validate and fix the script to ensure alternating speakers
+            scriptData.script = validateScript(scriptData.script);
           } catch (jsonError) {
             console.error('Direct JSON parsing failed:', jsonError);
             setStatus('Attempting to fix JSON format...');
@@ -1235,6 +1249,8 @@
               if (jsonMatch) {
                 const extractedJson = jsonMatch[0];
                 scriptData = JSON.parse(extractedJson);
+                // Validate and fix the script to ensure alternating speakers
+                scriptData.script = validateScript(scriptData.script);
               } else {
                 const cleanedJson = jsonContent
                   .replace(/```json\s*/g, '')
@@ -1244,6 +1260,8 @@
                   .trim();
                 
                 scriptData = JSON.parse(cleanedJson);
+                // Validate and fix the script to ensure alternating speakers
+                scriptData.script = validateScript(scriptData.script);
               }
             } catch (fixError) {
               console.error('JSON extraction failed:', fixError, 'Original content:', jsonContent);
@@ -1463,6 +1481,8 @@
           let scriptData;
           try {
             scriptData = JSON.parse(jsonContent);
+            // Validate and fix the script to ensure alternating speakers
+            scriptData.script = validateScript(scriptData.script);
           } catch (jsonError) {
             console.error('Direct JSON parsing failed:', jsonError);
             setStatus('Attempting to fix JSON format...');
@@ -1472,6 +1492,8 @@
               if (jsonMatch) {
                 const extractedJson = jsonMatch[0];
                 scriptData = JSON.parse(extractedJson);
+                // Validate and fix the script to ensure alternating speakers
+                scriptData.script = validateScript(scriptData.script);
               } else {
                 const cleanedJson = jsonContent
                   .replace(/```json\s*/g, '')
@@ -1481,6 +1503,8 @@
                   .trim();
                 
                 scriptData = JSON.parse(cleanedJson);
+                // Validate and fix the script to ensure alternating speakers
+                scriptData.script = validateScript(scriptData.script);
               }
             } catch (fixError) {
               console.error('JSON extraction failed:', fixError, 'Original content:', jsonContent);
