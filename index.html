@@ -723,6 +723,10 @@
       const [showImageCaption, setShowImageCaption] = useState(true);
       const [generationId, setGenerationId] = useState(null);
       
+      // New state for host and guest names
+      const [customHostName, setCustomHostName] = useState('');
+      const [customGuestName, setCustomGuestName] = useState('');
+      
       // New state for search and filtering
       const [activeTab, setActiveTab] = useState('all');
       const [searchQuery, setSearchQuery] = useState('');
@@ -958,7 +962,7 @@
                 stream.getTracks().forEach(track => track.stop());
                 return;
               }
-              
+--------------
               try {
                 setStatus("Processing guest voice sample...");
                 const url = await websim.upload(audioBlob);
@@ -1169,19 +1173,19 @@
                   content: `You are an AI podcast script generator. Create an engaging podcast script on the topic: "${topic}".
                   
                   The podcast should have two characters:
-                  1. Host - The main podcast host
-                  2. Guest - An expert or interesting personality
+                  1. Host - ${customHostName ? customHostName : "The main podcast host"}
+                  2. Guest - ${customGuestName ? customGuestName : "An expert or interesting personality"}
                   
                   FORMAT IS IMPORTANT: Your response must be valid JSON with the following structure:
                   {
                     "title": "Podcast Title",
                     "description": "Brief description of the podcast",
                     "host": {
-                      "name": "Host Name",
+                      "name": "${customHostName || "Host Name"}",
                       "description": "Brief description of the host"
                     },
                     "guest": {
-                      "name": "Guest Name",
+                      "name": "${customGuestName || "Guest Name"}",
                       "description": "Brief description of the guest and their expertise"
                     },
                     "script": [
@@ -1406,19 +1410,19 @@
                   content: `You are an AI podcast script generator. Create an engaging podcast script on the topic: "${autoTopic}".
                   
                   The podcast should have two characters:
-                  1. Host - The main podcast host
-                  2. Guest - An expert or interesting personality
+                  1. Host - ${customHostName ? customHostName : "The main podcast host"}
+                  2. Guest - ${customGuestName ? customGuestName : "An expert or interesting personality"}
                   
                   FORMAT IS IMPORTANT: Your response must be valid JSON with the following structure:
                   {
                     "title": "Podcast Title",
                     "description": "Brief description of the podcast",
                     "host": {
-                      "name": "Host Name",
+                      "name": "${customHostName || "Host Name"}",
                       "description": "Brief description of the host"
                     },
                     "guest": {
-                      "name": "Guest Name",
+                      "name": "${customGuestName || "Guest Name"}",
                       "description": "Brief description of the guest and their expertise"
                     },
                     "script": [
@@ -1907,6 +1911,26 @@
               onChange={(e) => setTopic(e.target.value)}
               disabled={isGenerating}
             />
+            
+            <div style={{ display: 'flex', gap: '10px', marginBottom: '10px' }}>
+              <input
+                type="text"
+                placeholder="Custom Host Name (optional)"
+                value={customHostName}
+                onChange={(e) => setCustomHostName(e.target.value)}
+                disabled={isGenerating}
+                style={{ flex: 1 }}
+              />
+              
+              <input
+                type="text"
+                placeholder="Custom Guest Name (optional)"
+                value={customGuestName}
+                onChange={(e) => setCustomGuestName(e.target.value)}
+                disabled={isGenerating}
+                style={{ flex: 1 }}
+              />
+            </div>
             
             {renderVoiceSampleControls()}
             
