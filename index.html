@@ -876,7 +876,9 @@
           const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
           setAudioStream(stream);
           
-          const mediaRecorder = new MediaRecorder(stream);
+          const mediaRecorder = new MediaRecorder(stream, {
+            mimeType: 'audio/webm'
+          });
           mediaRecorderRef.current = mediaRecorder;
           
           if (isHost) {
@@ -888,7 +890,7 @@
             };
             
             mediaRecorder.onstop = async () => {
-              const audioBlob = new Blob(hostAudioChunksRef.current, { type: 'audio/wav' });
+              const audioBlob = new Blob(hostAudioChunksRef.current, { type: 'audio/webm' });
               
               if (audioBlob.size < 50 * 1024) {
                 setStatus("Voice sample too short. Please record at least 5 seconds.");
@@ -919,7 +921,7 @@
             };
             
             mediaRecorder.onstop = async () => {
-              const audioBlob = new Blob(guestAudioChunksRef.current, { type: 'audio/wav' });
+              const audioBlob = new Blob(guestAudioChunksRef.current, { type: 'audio/webm' });
               
               if (audioBlob.size < 50 * 1024) {
                 setStatus("Voice sample too short. Please record at least 5 seconds.");
@@ -943,7 +945,7 @@
             };
           }
           
-          mediaRecorder.start();
+          mediaRecorder.start(100);
           
           // Automatically stop recording after 15 seconds
           setTimeout(() => {
@@ -1141,7 +1143,7 @@
                   1. Host - The main podcast host
                   2. Guest - An expert or interesting personality
                   
-                  Format your response as valid JSON with the following structure:
+                  FORMAT IS IMPORTANT: Your response must be valid JSON with the following structure:
                   {
                     "title": "Podcast Title",
                     "description": "Brief description of the podcast",
@@ -1160,7 +1162,9 @@
                     ]
                   }
                   
-                  Make the conversation natural, educational and entertaining. Include some humor, facts, and good questions.`
+                  Make the conversation natural, educational and entertaining. Include some humor, facts, and good questions.
+                  
+                  DO NOT include any text outside the JSON. No markdown code fences.`
                 }
               ],
               json: true
@@ -1168,231 +1172,143 @@
           });
           
           let jsonContent = scriptCompletion.content;
-          if (jsonContent.includes('```')) {
-            jsonContent = jsonContent.replace(/```json\s*/g, '').replace(/```\s*$/g, '').trim();
-          }
-          
+          let scriptData;
           try {
-            const scriptData = JSON.parse(jsonContent);
-            setCurrentScript(scriptData);
-            
-            room.updatePresence({
-              generationId: genId,
-              progress: 10,
-              topic: topic
-            });
-            
-            const speakerAvatars = await generateSpeakerAvatars(scriptData.host, scriptData.guest);
-            
-            room.updatePresence({
-              generationId: genId,
-              progress: 15,
-              topic: topic
-            });
-            
-            const imageDescriptions = await generateImageDescriptions(scriptData.script);
-            
-            room.updatePresence({
-              generationId: genId,
-              progress: 20,
-              topic: topic
-            });
-            
-            const images = await generateImages(imageDescriptions);
-            
-            room.updatePresence({
-              generationId: genId,
-              progress: 30,
-              topic: topic
-            });
-            
-            setStatus('Generating voice for host...');
-            
-            const tracks = [];
-            let progressIncrement = 60 / scriptData.script.length;
-            
-            // Fix: Update how we pass voice samples to the TTS API
-            const hostVoiceOption = hostVoice.url ? { voice_sample: hostVoice.url } : { voice: "en-US-Standard-B" };
-            const guestVoiceOption = guestVoice.url ? { voice_sample: guestVoice.url } : { voice: "en-US-Standard-A" };
-            
-            for (let i = 0; i < scriptData.script.length; i++) {
-              const line = scriptData.script[i];
-              const voiceOption = line.speaker === 'host' ? hostVoiceOption : guestVoiceOption;
-              
-              setStatus(`Generating voice for ${line.speaker} (${i+1}/${scriptData.script.length})...`);
-              
-              const ttsResult = await retryOperation(async () => {
-                setStatus(`Generating voice for ${line.speaker} (${i+1}/${scriptData.script.length})... (Attempting)`);
-                return websim.textToSpeech({
-                  text: line.text,
-                  ...(voiceOption.voice_sample ? { voice_sample: voiceOption.voice_sample } : { voice: voiceOption.voice })
-                });
-              });
-              
-              tracks.push({
-                speaker: line.speaker,
-                text: line.text,
-                audioUrl: ttsResult.url
-              });
-              
-              room.updatePresence({
-                generationId: genId,
-                progress: 30 + (i + 1) * progressIncrement,
-                topic: topic
-              });
-            }
-            
-            setStatus('Saving podcast...');
-            
-            const podcastData = {
-              title: scriptData.title,
-              description: scriptData.description,
-              topic: topic,
-              host: scriptData.host,
-              guest: scriptData.guest,
-              script: scriptData.script,
-              tracks: tracks,
-              images: images,
-              speakerAvatars: speakerAvatars,
-              tags: generateTags(scriptData.title, scriptData.description, topic),
-              usedCustomHostVoice: !!hostVoice.url,
-              usedCustomGuestVoice: !!guestVoice.url,
-              hostVoiceName: hostVoice.name,
-              guestVoiceName: guestVoice.name
-            };
-            
-            const savedPodcast = await retryOperation(async () => {
-              setStatus('Saving podcast... (Attempting)');
-              return room.collection(PODCAST_TYPE).create(podcastData);
-            });
-            
-            setStatus('Podcast generated successfully!');
-            
-            handlePlayPodcast(savedPodcast);
-            
+            scriptData = JSON.parse(jsonContent);
           } catch (jsonError) {
-            console.error('Error parsing JSON:', jsonError);
-            setStatus('Error parsing script data. Retrying with fixed format...');
+            console.error('Direct JSON parsing failed:', jsonError);
+            setStatus('Attempting to fix JSON format...');
             
             try {
               const jsonMatch = jsonContent.match(/\{[\s\S]*\}/);
               if (jsonMatch) {
                 const extractedJson = jsonMatch[0];
-                const scriptData = JSON.parse(extractedJson);
-                
-                setCurrentScript(scriptData);
-                
-                room.updatePresence({
-                  generationId: genId,
-                  progress: 10,
-                  topic: topic
-                });
-                
-                const speakerAvatars = await generateSpeakerAvatars(scriptData.host, scriptData.guest);
-                
-                room.updatePresence({
-                  generationId: genId,
-                  progress: 15,
-                  topic: topic
-                });
-                
-                const imageDescriptions = await generateImageDescriptions(scriptData.script);
-                
-                room.updatePresence({
-                  generationId: genId,
-                  progress: 20,
-                  topic: topic
-                });
-                
-                const images = await generateImages(imageDescriptions);
-                
-                room.updatePresence({
-                  generationId: genId,
-                  progress: 30,
-                  topic: topic
-                });
-                
-                setStatus('Generating voice for host...');
-                
-                const tracks = [];
-                let progressIncrement = 60 / scriptData.script.length;
-                
-                // Fix: Update how we pass voice samples to the TTS API
-                const hostVoiceOption = hostVoice.url ? { voice_sample: hostVoice.url } : { voice: "en-US-Standard-B" };
-                const guestVoiceOption = guestVoice.url ? { voice_sample: guestVoice.url } : { voice: "en-US-Standard-A" };
-                
-                for (let i = 0; i < scriptData.script.length; i++) {
-                  const line = scriptData.script[i];
-                  const voiceOption = line.speaker === 'host' ? hostVoiceOption : guestVoiceOption;
-                  
-                  setStatus(`Generating voice for ${line.speaker} (${i+1}/${scriptData.script.length})...`);
-                  
-                  const ttsResult = await retryOperation(async () => {
-                    setStatus(`Generating voice for ${line.speaker} (${i+1}/${scriptData.script.length})... (Attempting)`);
-                    return websim.textToSpeech({
-                      text: line.text,
-                      ...(voiceOption.voice_sample ? { voice_sample: voiceOption.voice_sample } : { voice: voiceOption.voice })
-                    });
-                  });
-                  
-                  tracks.push({
-                    speaker: line.speaker,
-                    text: line.text,
-                    audioUrl: ttsResult.url
-                  });
-                  
-                  room.updatePresence({
-                    generationId: genId,
-                    progress: 30 + (i + 1) * progressIncrement,
-                    topic: topic
-                  });
-                }
-                
-                setStatus('Saving podcast...');
-                
-                const podcastData = {
-                  title: scriptData.title,
-                  description: scriptData.description,
-                  topic: topic,
-                  host: scriptData.host,
-                  guest: scriptData.guest,
-                  script: scriptData.script,
-                  tracks: tracks,
-                  images: images,
-                  speakerAvatars: speakerAvatars,
-                  tags: generateTags(scriptData.title, scriptData.description, topic),
-                  usedCustomHostVoice: !!hostVoice.url,
-                  usedCustomGuestVoice: !!guestVoice.url,
-                  hostVoiceName: hostVoice.name,
-                  guestVoiceName: guestVoice.name
-                };
-                
-                const savedPodcast = await retryOperation(async () => {
-                  setStatus('Saving podcast... (Attempting)');
-                  return room.collection(PODCAST_TYPE).create(podcastData);
-                });
-                
-                setStatus('Podcast generated successfully!');
-                
-                handlePlayPodcast(savedPodcast);
+                scriptData = JSON.parse(extractedJson);
               } else {
-                throw new Error('Could not extract valid JSON');
+                const cleanedJson = jsonContent
+                  .replace(/```json\s*/g, '')
+                  .replace(/```\s*$/g, '')
+                  .replace(/^[^{]*/, '')
+                  .replace(/[^}]*$/, '')
+                  .trim();
+                
+                scriptData = JSON.parse(cleanedJson);
               }
             } catch (fixError) {
-              console.error('Failed to fix JSON:', fixError);
-              throw new Error('Could not parse script data after multiple attempts');
+              console.error('JSON extraction failed:', fixError, 'Original content:', jsonContent);
+              throw new Error('Failed to parse script data. Please try again with a different topic.');
             }
           }
           
+          setCurrentScript(scriptData);
+          
+          const speakerAvatars = await generateSpeakerAvatars(scriptData.host, scriptData.guest);
+          
           room.updatePresence({
-            generationId: null,
-            progress: 0,
-            topic: ""
+            generationId: genId,
+            progress: 15,
+            topic: topic
           });
           
-          setIsGenerating(false);
-          setGenerationId(null);
-          setTopic('');
+          const imageDescriptions = await generateImageDescriptions(scriptData.script);
+          
+          room.updatePresence({
+            generationId: genId,
+            progress: 20,
+            topic: topic
+          });
+          
+          const images = await generateImages(imageDescriptions);
+          
+          room.updatePresence({
+            generationId: genId,
+            progress: 30,
+            topic: topic
+          });
+          
+          setStatus('Generating voice for host...');
+          
+          const tracks = [];
+          let progressIncrement = 60 / scriptData.script.length;
+          
+          for (let i = 0; i < scriptData.script.length; i++) {
+            const line = scriptData.script[i];
+            const isSpeakerHost = line.speaker === 'host';
+            const voiceSample = isSpeakerHost ? hostVoice.url : guestVoice.url;
+            
+            setStatus(`Generating voice for ${line.speaker} (${i+1}/${scriptData.script.length})...`);
+            
+            let ttsResult;
+            try {
+              if (voiceSample) {
+                ttsResult = await retryOperation(async () => {
+                  setStatus(`Generating voice with custom sample for ${line.speaker} (${i+1}/${scriptData.script.length})...`);
+                  return websim.textToSpeech({
+                    text: line.text,
+                    voice_sample: voiceSample
+                  });
+                });
+              } else {
+                ttsResult = await retryOperation(async () => {
+                  setStatus(`Generating voice with default voice for ${line.speaker} (${i+1}/${scriptData.script.length})...`);
+                  return websim.textToSpeech({
+                    text: line.text,
+                    voice: isSpeakerHost ? "en-US-Standard-B" : "en-US-Standard-A"
+                  });
+                });
+              }
+            } catch (ttsError) {
+              console.error(`TTS error for ${line.speaker}:`, ttsError);
+              
+              setStatus(`Custom voice failed, falling back to default voice...`);
+              ttsResult = await retryOperation(async () => {
+                return websim.textToSpeech({
+                  text: line.text,
+                  voice: isSpeakerHost ? "en-US-Standard-B" : "en-US-Standard-A"
+                });
+              });
+            }
+            
+            tracks.push({
+              speaker: line.speaker,
+              text: line.text,
+              audioUrl: ttsResult.url
+            });
+            
+            room.updatePresence({
+              generationId: genId,
+              progress: 30 + (i + 1) * progressIncrement,
+              topic: topic
+            });
+          }
+          
+          setStatus('Saving podcast...');
+          
+          const podcastData = {
+            title: scriptData.title,
+            description: scriptData.description,
+            topic: topic,
+            host: scriptData.host,
+            guest: scriptData.guest,
+            script: scriptData.script,
+            tracks: tracks,
+            images: images,
+            speakerAvatars: speakerAvatars,
+            tags: generateTags(scriptData.title, scriptData.description, topic),
+            usedCustomHostVoice: !!hostVoice.url,
+            usedCustomGuestVoice: !!guestVoice.url,
+            hostVoiceName: hostVoice.name,
+            guestVoiceName: guestVoice.name
+          };
+          
+          const savedPodcast = await retryOperation(async () => {
+            setStatus('Saving podcast... (Attempting)');
+            return room.collection(PODCAST_TYPE).create(podcastData);
+          });
+          
+          setStatus('Podcast generated successfully!');
+          
+          handlePlayPodcast(savedPodcast);
           
         } catch (error) {
           console.error('Error generating podcast:', error);
@@ -1464,7 +1380,7 @@
                   1. Host - The main podcast host
                   2. Guest - An expert or interesting personality
                   
-                  Format your response as valid JSON with the following structure:
+                  FORMAT IS IMPORTANT: Your response must be valid JSON with the following structure:
                   {
                     "title": "Podcast Title",
                     "description": "Brief description of the podcast",
@@ -1483,7 +1399,9 @@
                     ]
                   }
                   
-                  Make the conversation natural, educational and entertaining. Include some humor, facts, and good questions.`
+                  Make the conversation natural, educational and entertaining. Include some humor, facts, and good questions.
+                  
+                  DO NOT include any text outside the JSON. No markdown code fences.`
                 }
               ],
               json: true
@@ -1491,219 +1409,141 @@
           });
           
           let jsonContent = scriptCompletion.content;
-          if (jsonContent.includes('```')) {
-            jsonContent = jsonContent.replace(/```json\s*/g, '').replace(/```\s*$/g, '').trim();
-          }
-          
+          let scriptData;
           try {
-            const scriptData = JSON.parse(jsonContent);
-            setCurrentScript(scriptData);
-            
-            const speakerAvatars = await generateSpeakerAvatars(scriptData.host, scriptData.guest);
-            
-            room.updatePresence({
-              generationId: genId,
-              progress: 15,
-              topic: autoTopic
-            });
-            
-            const imageDescriptions = await generateImageDescriptions(scriptData.script);
-            
-            room.updatePresence({
-              generationId: genId,
-              progress: 20,
-              topic: autoTopic
-            });
-            
-            const images = await generateImages(imageDescriptions);
-            
-            room.updatePresence({
-              generationId: genId,
-              progress: 30,
-              topic: autoTopic
-            });
-            
-            setStatus('Generating voice for host...');
-            
-            const tracks = [];
-            let progressIncrement = 60 / scriptData.script.length;
-            
-            // Fix: Update how we pass voice samples to the TTS API
-            const hostVoiceOption = { voice: "en-US-Standard-B" };
-            const guestVoiceOption = { voice: "en-US-Standard-A" };
-            
-            for (let i = 0; i < scriptData.script.length; i++) {
-              const line = scriptData.script[i];
-              const voiceOption = line.speaker === 'host' ? hostVoiceOption : guestVoiceOption;
-              
-              setStatus(`Generating voice for ${line.speaker} (${i+1}/${scriptData.script.length})...`);
-              
-              const ttsResult = await retryOperation(async () => {
-                setStatus(`Generating voice for ${line.speaker} (${i+1}/${scriptData.script.length})... (Attempting)`);
-                return websim.textToSpeech({
-                  text: line.text,
-                  ...(voiceOption.voice_sample ? { voice_sample: voiceOption.voice_sample } : { voice: voiceOption.voice })
-                });
-              });
-              
-              tracks.push({
-                speaker: line.speaker,
-                text: line.text,
-                audioUrl: ttsResult.url
-              });
-              
-              room.updatePresence({
-                generationId: genId,
-                progress: 30 + (i + 1) * progressIncrement,
-                topic: autoTopic
-              });
-            }
-            
-            setStatus('Saving podcast...');
-            
-            const podcastData = {
-              title: scriptData.title,
-              description: scriptData.description,
-              topic: autoTopic,
-              host: scriptData.host,
-              guest: scriptData.guest,
-              script: scriptData.script,
-              tracks: tracks,
-              images: images,
-              speakerAvatars: speakerAvatars,
-              tags: generateTags(scriptData.title, scriptData.description, autoTopic),
-              usedCustomHostVoice: false,
-              usedCustomGuestVoice: false,
-              hostVoiceName: "Default Male",
-              guestVoiceName: "Default Female"
-            };
-            
-            const savedPodcast = await retryOperation(async () => {
-              setStatus('Saving podcast... (Attempting)');
-              return room.collection(PODCAST_TYPE).create(podcastData);
-            });
-            
-            setStatus('Podcast generated successfully!');
-            
-            handlePlayPodcast(savedPodcast);
-            
+            scriptData = JSON.parse(jsonContent);
           } catch (jsonError) {
-            console.error('Error parsing JSON:', jsonError);
-            setStatus('Error parsing script data. Retrying with fixed format...');
+            console.error('Direct JSON parsing failed:', jsonError);
+            setStatus('Attempting to fix JSON format...');
             
             try {
               const jsonMatch = jsonContent.match(/\{[\s\S]*\}/);
               if (jsonMatch) {
                 const extractedJson = jsonMatch[0];
-                const scriptData = JSON.parse(extractedJson);
-                
-                setCurrentScript(scriptData);
-                
-                const speakerAvatars = await generateSpeakerAvatars(scriptData.host, scriptData.guest);
-                
-                room.updatePresence({
-                  generationId: genId,
-                  progress: 15,
-                  topic: autoTopic
-                });
-                
-                const imageDescriptions = await generateImageDescriptions(scriptData.script);
-                
-                room.updatePresence({
-                  generationId: genId,
-                  progress: 20,
-                  topic: autoTopic
-                });
-                
-                const images = await generateImages(imageDescriptions);
-                
-                room.updatePresence({
-                  generationId: genId,
-                  progress: 30,
-                  topic: autoTopic
-                });
-                
-                setStatus('Generating voice for host...');
-                
-                const tracks = [];
-                let progressIncrement = 60 / scriptData.script.length;
-                
-                // Fix: Update how we pass voice samples to the TTS API
-                const hostVoiceOption = { voice: "en-US-Standard-B" };
-                const guestVoiceOption = { voice: "en-US-Standard-A" };
-                
-                for (let i = 0; i < scriptData.script.length; i++) {
-                  const line = scriptData.script[i];
-                  const voiceOption = line.speaker === 'host' ? hostVoiceOption : guestVoiceOption;
-                  
-                  setStatus(`Generating voice for ${line.speaker} (${i+1}/${scriptData.script.length})...`);
-                  
-                  const ttsResult = await retryOperation(async () => {
-                    setStatus(`Generating voice for ${line.speaker} (${i+1}/${scriptData.script.length})... (Attempting)`);
-                    return websim.textToSpeech({
-                      text: line.text,
-                      ...(voiceOption.voice_sample ? { voice_sample: voiceOption.voice_sample } : { voice: voiceOption.voice })
-                    });
-                  });
-                  
-                  tracks.push({
-                    speaker: line.speaker,
-                    text: line.text,
-                    audioUrl: ttsResult.url
-                  });
-                  
-                  room.updatePresence({
-                    generationId: genId,
-                    progress: 30 + (i + 1) * progressIncrement,
-                    topic: autoTopic
-                  });
-                }
-                
-                setStatus('Saving podcast...');
-                
-                const podcastData = {
-                  title: scriptData.title,
-                  description: scriptData.description,
-                  topic: autoTopic,
-                  host: scriptData.host,
-                  guest: scriptData.guest,
-                  script: scriptData.script,
-                  tracks: tracks,
-                  images: images,
-                  speakerAvatars: speakerAvatars,
-                  tags: generateTags(scriptData.title, scriptData.description, autoTopic),
-                  usedCustomHostVoice: false,
-                  usedCustomGuestVoice: false,
-                  hostVoiceName: "Default Male",
-                  guestVoiceName: "Default Female"
-                };
-                
-                const savedPodcast = await retryOperation(async () => {
-                  setStatus('Saving podcast... (Attempting)');
-                  return room.collection(PODCAST_TYPE).create(podcastData);
-                });
-                
-                setStatus('Podcast generated successfully!');
-                
-                handlePlayPodcast(savedPodcast);
+                scriptData = JSON.parse(extractedJson);
               } else {
-                throw new Error('Could not extract valid JSON');
+                const cleanedJson = jsonContent
+                  .replace(/```json\s*/g, '')
+                  .replace(/```\s*$/g, '')
+                  .replace(/^[^{]*/, '')
+                  .replace(/[^}]*$/, '')
+                  .trim();
+                
+                scriptData = JSON.parse(cleanedJson);
               }
             } catch (fixError) {
-              console.error('Failed to fix JSON:', fixError);
-              throw new Error('Could not parse script data after multiple attempts');
+              console.error('JSON extraction failed:', fixError, 'Original content:', jsonContent);
+              throw new Error('Failed to parse script data. Please try again with a different topic.');
             }
           }
           
+          const speakerAvatars = await generateSpeakerAvatars(scriptData.host, scriptData.guest);
+          
           room.updatePresence({
-            generationId: null,
-            progress: 0,
-            topic: ""
+            generationId: genId,
+            progress: 15,
+            topic: autoTopic
           });
           
-          setIsGenerating(false);
-          setGenerationId(null);
-          setTopic('');
+          const imageDescriptions = await generateImageDescriptions(scriptData.script);
+          
+          room.updatePresence({
+            generationId: genId,
+            progress: 20,
+            topic: autoTopic
+          });
+          
+          const images = await generateImages(imageDescriptions);
+          
+          room.updatePresence({
+            generationId: genId,
+            progress: 30,
+            topic: autoTopic
+          });
+          
+          setStatus('Generating voice for host...');
+          
+          const tracks = [];
+          let progressIncrement = 60 / scriptData.script.length;
+          
+          for (let i = 0; i < scriptData.script.length; i++) {
+            const line = scriptData.script[i];
+            const isSpeakerHost = line.speaker === 'host';
+            const voiceSample = isSpeakerHost ? hostVoice.url : guestVoice.url;
+            
+            setStatus(`Generating voice for ${line.speaker} (${i+1}/${scriptData.script.length})...`);
+            
+            let ttsResult;
+            try {
+              if (voiceSample) {
+                ttsResult = await retryOperation(async () => {
+                  setStatus(`Generating voice with custom sample for ${line.speaker} (${i+1}/${scriptData.script.length})...`);
+                  return websim.textToSpeech({
+                    text: line.text,
+                    voice_sample: voiceSample
+                  });
+                });
+              } else {
+                ttsResult = await retryOperation(async () => {
+                  setStatus(`Generating voice with default voice for ${line.speaker} (${i+1}/${scriptData.script.length})...`);
+                  return websim.textToSpeech({
+                    text: line.text,
+                    voice: isSpeakerHost ? "en-US-Standard-B" : "en-US-Standard-A"
+                  });
+                });
+              }
+            } catch (ttsError) {
+              console.error(`TTS error for ${line.speaker}:`, ttsError);
+              
+              setStatus(`Custom voice failed, falling back to default voice...`);
+              ttsResult = await retryOperation(async () => {
+                return websim.textToSpeech({
+                  text: line.text,
+                  voice: isSpeakerHost ? "en-US-Standard-B" : "en-US-Standard-A"
+                });
+              });
+            }
+            
+            tracks.push({
+              speaker: line.speaker,
+              text: line.text,
+              audioUrl: ttsResult.url
+            });
+            
+            room.updatePresence({
+              generationId: genId,
+              progress: 30 + (i + 1) * progressIncrement,
+              topic: autoTopic
+            });
+          }
+          
+          setStatus('Saving podcast...');
+          
+          const podcastData = {
+            title: scriptData.title,
+            description: scriptData.description,
+            topic: autoTopic,
+            host: scriptData.host,
+            guest: scriptData.guest,
+            script: scriptData.script,
+            tracks: tracks,
+            images: images,
+            speakerAvatars: speakerAvatars,
+            tags: generateTags(scriptData.title, scriptData.description, autoTopic),
+            usedCustomHostVoice: false,
+            usedCustomGuestVoice: false,
+            hostVoiceName: "Default Male",
+            guestVoiceName: "Default Female"
+          };
+          
+          const savedPodcast = await retryOperation(async () => {
+            setStatus('Saving podcast... (Attempting)');
+            return room.collection(PODCAST_TYPE).create(podcastData);
+          });
+          
+          setStatus('Podcast generated successfully!');
+          
+          handlePlayPodcast(savedPodcast);
           
         } catch (error) {
           console.error('Error auto-generating podcast:', error);
