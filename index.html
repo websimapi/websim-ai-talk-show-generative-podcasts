@@ -646,6 +646,128 @@
       margin-left: 5px;
     }
     
+    /* New styles for avatar upload and preview */
+    .avatar-upload-section {
+      background: #1a1a1a;
+      padding: 15px;
+      border-radius: 10px;
+      margin-top: 15px;
+    }
+    
+    .avatar-upload-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 15px;
+      margin-top: 10px;
+    }
+    
+    @media (max-width: 768px) {
+      .avatar-upload-grid {
+        grid-template-columns: 1fr;
+      }
+    }
+    
+    .avatar-upload-box {
+      background: #3E3E3E;
+      padding: 15px;
+      border-radius: 8px;
+    }
+    
+    .avatar-preview {
+      width: 120px;
+      height: 120px;
+      border-radius: 10px;
+      background: #1a1a1a;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      margin: 10px auto;
+      overflow: hidden;
+      position: relative;
+    }
+    
+    .avatar-preview img {
+      max-width: 100%;
+      max-height: 100%;
+      object-fit: cover;
+    }
+    
+    .avatar-actions {
+      display: flex;
+      gap: 10px;
+      margin-top: 10px;
+    }
+    
+    .reference-mode {
+      display: flex;
+      align-items: center;
+      margin-top: 10px;
+    }
+    
+    .toggle-switch {
+      position: relative;
+      display: inline-block;
+      width: 50px;
+      height: 24px;
+      margin-right: 10px;
+    }
+    
+    .toggle-switch input {
+      opacity: 0;
+      width: 0;
+      height: 0;
+    }
+    
+    .slider {
+      position: absolute;
+      cursor: pointer;
+      top: 0;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      background-color: #3E3E3E;
+      transition: .4s;
+      border-radius: 24px;
+    }
+    
+    .slider:before {
+      position: absolute;
+      content: "";
+      height: 16px;
+      width: 16px;
+      left: 4px;
+      bottom: 4px;
+      background-color: white;
+      transition: .4s;
+      border-radius: 50%;
+    }
+    
+    input:checked + .slider {
+      background-color: #1DB954;
+    }
+    
+    input:checked + .slider:before {
+      transform: translateX(26px);
+    }
+    
+    .mode-label {
+      font-size: 12px;
+      color: #ccc;
+    }
+    
+    /* Added spacing for avatar and voice sections */
+    .host-guest-options-section {
+      margin-top: 20px;
+      border-top: 1px solid #3E3E3E;
+      padding-top: 15px;
+    }
+    
+    .section-header {
+      font-size: 18px;
+      margin-bottom: 10px;
+      color: #1DB954;
+    }
+    
     /* Add global box-sizing to prevent overflow issues */
     * {
       box-sizing: border-box;
@@ -757,12 +879,18 @@
       const hostAudioChunksRef = useRef([]);
       const guestAudioChunksRef = useRef([]);
       
-      const audioRef = useRef(new Audio());
-      const scriptContainerRef = useRef(null);
-      
       // New state for host and guest names
       const [hostName, setHostName] = useState("");
       const [guestName, setGuestName] = useState("");
+      
+      // New state for avatar images
+      const [hostAvatar, setHostAvatar] = useState({ url: null, name: "Default" });
+      const [guestAvatar, setGuestAvatar] = useState({ url: null, name: "Default" });
+      const [useHostAvatarAsReference, setUseHostAvatarAsReference] = useState(false);
+      const [useGuestAvatarAsReference, setUseGuestAvatarAsReference] = useState(false);
+      
+      const audioRef = useRef(new Audio());
+      const scriptContainerRef = useRef(null);
       
       // Initialize WebsimSocket and load existing podcasts
       useEffect(() => {
@@ -1031,10 +1159,6 @@
           return;
         }
         
-        if (file.size > 3 * 1024 * 1024) {
-          setStatus("Warning: Large file size may affect voice cloning quality. Best results with files under 3MB.");
-        }
-        
         try {
           setStatus(`Uploading ${isHost ? 'host' : 'guest'} voice sample...`);
           const url = await websim.upload(file);
@@ -1131,35 +1255,159 @@
         
         setStatus('Generating host avatar...');
         
-        const hostAvatarDescription = `Portrait of ${host.name}, ${host.description}. Professional podcast host style, minimalist design, studio lighting. Solid white background.`;
-        
-        const hostAvatar = await retryOperation(async () => {
-          setStatus('Generating host avatar... (Attempting)');
-          return websim.imageGen({
-            prompt: hostAvatarDescription,
-            aspect_ratio: "1:1",
-            remove_background: true
+        try {
+          if (hostAvatar.url && useHostAvatarAsReference) {
+            // Use uploaded image as reference
+            const hostAvatarDescription = `Portrait of ${host.name}, ${host.description}. Professional podcast host style, minimalist design, studio lighting. Reference the uploaded image for appearance. Solid white background.`;
+            
+            const hostAvatarGen = await retryOperation(async () => {
+              setStatus('Generating host avatar based on reference... (Attempting)');
+              return websim.chat.completions.create({
+                messages: [
+                  {
+                    role: "system",
+                    content: "Generate a detailed image description based on the reference image provided."
+                  },
+                  {
+                    role: "user",
+                    content: [
+                      {
+                        type: "text",
+                        text: hostAvatarDescription
+                      },
+                      {
+                        type: "image_url",
+                        image_url: { url: hostAvatar.url }
+                      }
+                    ]
+                  }
+                ]
+              });
+            });
+            
+            const enhancedDescription = hostAvatarGen.content;
+            
+            const hostAvatarResult = await retryOperation(async () => {
+              setStatus('Creating host avatar with enhanced description... (Attempting)');
+              return websim.imageGen({
+                prompt: enhancedDescription,
+                aspect_ratio: "1:1",
+                transparent: true
+              });
+            });
+            
+            avatars.host = hostAvatarResult.url;
+          } else if (hostAvatar.url && !useHostAvatarAsReference) {
+            // Use uploaded image directly
+            avatars.host = hostAvatar.url;
+          } else {
+            // Generate from description only
+            const hostAvatarDescription = `Portrait of ${host.name}, ${host.description}. Professional podcast host style, minimalist design, studio lighting. Solid white background.`;
+            
+            const hostAvatarResult = await retryOperation(async () => {
+              setStatus('Generating host avatar from description... (Attempting)');
+              return websim.imageGen({
+                prompt: hostAvatarDescription,
+                aspect_ratio: "1:1",
+                transparent: true
+              });
+            });
+            
+            avatars.host = hostAvatarResult.url;
+          }
+          
+          setStatus('Generating guest avatar...');
+          
+          if (guestAvatar.url && useGuestAvatarAsReference) {
+            // Use uploaded image as reference
+            const guestAvatarDescription = `Portrait of ${guest.name}, ${guest.description}. Professional podcast guest style, minimalist design, studio lighting. Reference the uploaded image for appearance. Solid white background.`;
+            
+            const guestAvatarGen = await retryOperation(async () => {
+              setStatus('Generating guest avatar based on reference... (Attempting)');
+              return websim.chat.completions.create({
+                messages: [
+                  {
+                    role: "system",
+                    content: "Generate a detailed image description based on the reference image provided."
+                  },
+                  {
+                    role: "user",
+                    content: [
+                      {
+                        type: "text",
+                        text: guestAvatarDescription
+                      },
+                      {
+                        type: "image_url",
+                        image_url: { url: guestAvatar.url }
+                      }
+                    ]
+                  }
+                ]
+              });
+            });
+            
+            const enhancedDescription = guestAvatarGen.content;
+            
+            const guestAvatarResult = await retryOperation(async () => {
+              setStatus('Creating guest avatar with enhanced description... (Attempting)');
+              return websim.imageGen({
+                prompt: enhancedDescription,
+                aspect_ratio: "1:1",
+                transparent: true
+              });
+            });
+            
+            avatars.guest = guestAvatarResult.url;
+          } else if (guestAvatar.url && !useGuestAvatarAsReference) {
+            // Use uploaded image directly
+            avatars.guest = guestAvatar.url;
+          } else {
+            // Generate from description only
+            const guestAvatarDescription = `Portrait of ${guest.name}, ${guest.description}. Professional podcast guest style, minimalist design, studio lighting. Solid white background.`;
+            
+            const guestAvatarResult = await retryOperation(async () => {
+              setStatus('Generating guest avatar from description... (Attempting)');
+              return websim.imageGen({
+                prompt: guestAvatarDescription,
+                aspect_ratio: "1:1",
+                transparent: true
+              });
+            });
+            
+            avatars.guest = guestAvatarResult.url;
+          }
+          
+          return avatars;
+        } catch (error) {
+          console.error("Error generating avatars:", error);
+          setStatus("Error with avatar generation. Falling back to default generation.");
+          
+          // Fallback to original implementation
+          const hostAvatarDescription = `Portrait of ${host.name}, ${host.description}. Professional podcast host style, minimalist design, studio lighting. Solid white background.`;
+          const hostAvatar = await retryOperation(async () => {
+            return websim.imageGen({
+              prompt: hostAvatarDescription,
+              aspect_ratio: "1:1",
+              transparent: true
+            });
           });
-        });
-        
-        avatars.host = hostAvatar.url;
-        
-        setStatus('Generating guest avatar...');
-        
-        const guestAvatarDescription = `Portrait of ${guest.name}, ${guest.description}. Professional podcast guest style, minimalist design, studio lighting. Solid white background.`;
-        
-        const guestAvatar = await retryOperation(async () => {
-          setStatus('Generating guest avatar... (Attempting)');
-          return websim.imageGen({
-            prompt: guestAvatarDescription,
-            aspect_ratio: "1:1",
-            remove_background: true
+          
+          avatars.host = hostAvatar.url;
+          
+          const guestAvatarDescription = `Portrait of ${guest.name}, ${guest.description}. Professional podcast guest style, minimalist design, studio lighting. Solid white background.`;
+          const guestAvatar = await retryOperation(async () => {
+            return websim.imageGen({
+              prompt: guestAvatarDescription,
+              aspect_ratio: "1:1",
+              transparent: true
+            });
           });
-        });
-        
-        avatars.guest = guestAvatar.url;
-        
-        return avatars;
+          
+          avatars.guest = guestAvatar.url;
+          
+          return avatars;
+        }
       };
       
       // Generate a podcast
@@ -1351,7 +1599,11 @@
             usedCustomHostVoice: !!hostVoice.url,
             usedCustomGuestVoice: !!guestVoice.url,
             hostVoiceName: hostVoice.name,
-            guestVoiceName: guestVoice.name
+            guestVoiceName: guestVoice.name,
+            usedCustomHostAvatar: !!hostAvatar.url,
+            usedCustomGuestAvatar: !!guestAvatar.url,
+            useHostAvatarAsReference: useHostAvatarAsReference,
+            useGuestAvatarAsReference: useGuestAvatarAsReference
           };
           
           const savedPodcast = await retryOperation(async () => {
@@ -1588,7 +1840,11 @@
             usedCustomHostVoice: false,
             usedCustomGuestVoice: false,
             hostVoiceName: "Default Male",
-            guestVoiceName: "Default Female"
+            guestVoiceName: "Default Female",
+            usedCustomHostAvatar: false,
+            usedCustomGuestAvatar: false,
+            useHostAvatarAsReference: false,
+            useGuestAvatarAsReference: false
           };
           
           const savedPodcast = await retryOperation(async () => {
@@ -1914,6 +2170,155 @@
         );
       };
       
+      // Handle file upload for avatar image
+      const handleAvatarUpload = async (event, isHost) => {
+        const file = event.target.files[0];
+        
+        if (!file) return;
+        
+        if (!file.type.startsWith('image/')) {
+          setStatus("Please upload an image file");
+          return;
+        }
+        
+        try {
+          setStatus(`Uploading ${isHost ? 'host' : 'guest'} avatar...`);
+          const url = await websim.upload(file);
+          
+          if (isHost) {
+            setHostAvatar({ url, name: file.name.substring(0, 15) });
+            setStatus("Host avatar uploaded successfully");
+          } else {
+            setGuestAvatar({ url, name: file.name.substring(0, 15) });
+            setStatus("Guest avatar uploaded successfully");
+          }
+        } catch (error) {
+          console.error("Error uploading avatar:", error);
+          setStatus("Error uploading avatar. Please try again.");
+        }
+      };
+      
+      // Clear avatar
+      const clearAvatar = (isHost) => {
+        if (isHost) {
+          setHostAvatar({ url: null, name: "Default" });
+        } else {
+          setGuestAvatar({ url: null, name: "Default" });
+        }
+      };
+      
+      // Render avatar upload controls
+      const renderAvatarUploadControls = () => {
+        return (
+          <div className="avatar-upload-section">
+            <h4 className="section-header">Custom Avatar Images</h4>
+            <div className="avatar-upload-grid">
+              <div className="avatar-upload-box">
+                <h4>Host Avatar <span className="voice-badge">{hostAvatar.name}</span></h4>
+                <div className="avatar-preview">
+                  {hostAvatar.url ? (
+                    <img src={hostAvatar.url} alt="Host Avatar" />
+                  ) : (
+                    <span>No image</span>
+                  )}
+                </div>
+                
+                <div className="avatar-actions">
+                  <div className="file-input-wrapper" style={{ flex: 1 }}>
+                    <div className="custom-file-upload">
+                      Upload Image
+                    </div>
+                    <input 
+                      type="file" 
+                      accept="image/*"
+                      onChange={(e) => handleAvatarUpload(e, true)}
+                    />
+                  </div>
+                  
+                  {hostAvatar.url && (
+                    <button 
+                      onClick={() => clearAvatar(true)}
+                      style={{ flex: 1 }}
+                    >
+                      Clear
+                    </button>
+                  )}
+                </div>
+                
+                {hostAvatar.url && (
+                  <div className="reference-mode">
+                    <label className="toggle-switch">
+                      <input 
+                        type="checkbox" 
+                        checked={useHostAvatarAsReference}
+                        onChange={() => setUseHostAvatarAsReference(!useHostAvatarAsReference)}
+                      />
+                      <span className="slider"></span>
+                    </label>
+                    <div className="mode-label">
+                      {useHostAvatarAsReference ? 
+                        "Use as reference (AI will generate new image)" : 
+                        "Use directly (exact image will be used)"}
+                    </div>
+                  </div>
+                )}
+              </div>
+              
+              <div className="avatar-upload-box">
+                <h4>Guest Avatar <span className="voice-badge">{guestAvatar.name}</span></h4>
+                <div className="avatar-preview">
+                  {guestAvatar.url ? (
+                    <img src={guestAvatar.url} alt="Guest Avatar" />
+                  ) : (
+                    <span>No image</span>
+                  )}
+                </div>
+                
+                <div className="avatar-actions">
+                  <div className="file-input-wrapper" style={{ flex: 1 }}>
+                    <div className="custom-file-upload">
+                      Upload Image
+                    </div>
+                    <input 
+                      type="file" 
+                      accept="image/*"
+                      onChange={(e) => handleAvatarUpload(e, false)}
+                    />
+                  </div>
+                  
+                  {guestAvatar.url && (
+                    <button 
+                      onClick={() => clearAvatar(false)}
+                      style={{ flex: 1 }}
+                    >
+                      Clear
+                    </button>
+                  )}
+                </div>
+                
+                {guestAvatar.url && (
+                  <div className="reference-mode">
+                    <label className="toggle-switch">
+                      <input 
+                        type="checkbox" 
+                        checked={useGuestAvatarAsReference}
+                        onChange={() => setUseGuestAvatarAsReference(!useGuestAvatarAsReference)}
+                      />
+                      <span className="slider"></span>
+                    </label>
+                    <div className="mode-label">
+                      {useGuestAvatarAsReference ? 
+                        "Use as reference (AI will generate new image)" : 
+                        "Use directly (exact image will be used)"}
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        );
+      };
+      
       return (
         <div className="container">
           <header>
@@ -1934,30 +2339,35 @@
               disabled={isGenerating}
             />
             
-            {renderVoiceSampleControls()}
+            <div className="host-guest-options-section">
+              <h3 className="section-header">Host & Guest Configuration</h3>
             
-            {/* Add custom name inputs before the generate button */}
-            <div style={{ display: 'flex', gap: '10px', marginBottom: '15px' }}>
-              <div style={{ flex: 1 }}>
-                <label style={{ display: 'block', marginBottom: '5px', fontWeight: 'bold' }}>Custom Host Name (Optional)</label>
-                <input
-                  type="text"
-                  placeholder="e.g., Alex Johnson"
-                  value={hostName}
-                  onChange={(e) => setHostName(e.target.value)}
-                  disabled={isGenerating}
-                />
+              {/* Add custom name inputs */}
+              <div style={{ display: 'flex', gap: '10px', marginBottom: '15px' }}>
+                <div style={{ flex: 1 }}>
+                  <label style={{ display: 'block', marginBottom: '5px', fontWeight: 'bold' }}>Custom Host Name (Optional)</label>
+                  <input
+                    type="text"
+                    placeholder="e.g., Alex Johnson"
+                    value={hostName}
+                    onChange={(e) => setHostName(e.target.value)}
+                    disabled={isGenerating}
+                  />
+                </div>
+                <div style={{ flex: 1 }}>
+                  <label style={{ display: 'block', marginBottom: '5px', fontWeight: 'bold' }}>Custom Guest Name (Optional)</label>
+                  <input
+                    type="text"
+                    placeholder="e.g., Dr. Jamie Smith"
+                    value={guestName}
+                    onChange={(e) => setGuestName(e.target.value)}
+                    disabled={isGenerating}
+                  />
+                </div>
               </div>
-              <div style={{ flex: 1 }}>
-                <label style={{ display: 'block', marginBottom: '5px', fontWeight: 'bold' }}>Custom Guest Name (Optional)</label>
-                <input
-                  type="text"
-                  placeholder="e.g., Dr. Jamie Smith"
-                  value={guestName}
-                  onChange={(e) => setGuestName(e.target.value)}
-                  disabled={isGenerating}
-                />
-              </div>
+              
+              {renderAvatarUploadControls()}
+              {renderVoiceSampleControls()}
             </div>
             
             <button 
