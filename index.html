@@ -777,6 +777,98 @@
     input, button, textarea, select, audio {
       max-width: 100%;
     }
+    
+    /* New styles for failed generations */
+    .failed-generations-section {
+      background: #282828;
+      padding: 15px;
+      border-radius: 8px;
+      margin-top: 20px;
+    }
+    
+    .failed-generation-item {
+      background: #3E3E3E;
+      padding: 15px;
+      border-radius: 5px;
+      margin-bottom: 10px;
+      border-left: 4px solid #E91E63;
+    }
+    
+    .failed-generation-info {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      margin-bottom: 10px;
+    }
+    
+    .generation-step-badge {
+      display: inline-block;
+      background: #1DB954;
+      color: #000;
+      padding: 3px 8px;
+      border-radius: 12px;
+      font-size: 12px;
+      margin-right: 5px;
+    }
+    
+    .failed-generation-actions {
+      display: flex;
+      gap: 10px;
+    }
+    
+    .retry-button {
+      background: #1DB954;
+      color: #000;
+      padding: 8px 15px;
+      border-radius: 5px;
+      cursor: pointer;
+      border: none;
+      font-weight: bold;
+    }
+    
+    .delete-button {
+      background: #E91E63;
+      color: #fff;
+      padding: 8px 15px;
+      border-radius: 5px;
+      cursor: pointer;
+      border: none;
+      font-weight: bold;
+    }
+    
+    .generation-progress-bar {
+      height: 8px;
+      background: #1a1a1a;
+      border-radius: 4px;
+      margin: 10px 0;
+      overflow: hidden;
+    }
+    
+    .generation-progress-value {
+      height: 100%;
+      background: #1DB954;
+      border-radius: 4px;
+    }
+    
+    .generation-error {
+      background: rgba(233, 30, 99, 0.2);
+      padding: 8px;
+      border-radius: 4px;
+      border-left: 3px solid #E91E63;
+      margin-top: 5px;
+      font-size: 14px;
+    }
+    
+    .failure-point {
+      font-weight: bold;
+      color: #E91E63;
+    }
+    
+    .step-timestamp {
+      font-size: 12px;
+      color: #aaa;
+      margin-left: 10px;
+    }
   </style>
   <script src="https://cdn.jsdelivr.net/npm/react@18/umd/react.development.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/react-dom@18/umd/react-dom.development.js"></script>
@@ -791,10 +883,33 @@
     // Podcast types
     const PODCAST_TYPE = 'podcast_v3';
     const PODCAST_UPVOTE_TYPE = 'podcast_upvote_v3';
+    const GENERATION_STATE_TYPE = 'generation_state_v1';
     
     // Retry configuration
     const MAX_RETRIES = 3;
     const RETRY_DELAY = 3000; // 3 seconds
+    
+    // Generation steps
+    const generationSteps = {
+      SCRIPT: 'script',
+      SPEAKER_AVATARS: 'speaker_avatars',
+      IMAGE_DESCRIPTIONS: 'image_descriptions',
+      IMAGES: 'images',
+      AUDIO: 'audio',
+      SAVING: 'saving',
+      COMPLETE: 'complete'
+    };
+    
+    // Step display names
+    const stepDisplayNames = {
+      [generationSteps.SCRIPT]: 'Script Generation',
+      [generationSteps.SPEAKER_AVATARS]: 'Speaker Avatars',
+      [generationSteps.IMAGE_DESCRIPTIONS]: 'Image Descriptions',
+      [generationSteps.IMAGES]: 'Images',
+      [generationSteps.AUDIO]: 'Audio Generation',
+      [generationSteps.SAVING]: 'Saving Podcast',
+      [generationSteps.COMPLETE]: 'Complete'
+    };
     
     // Helper function to generate tags from podcast content
     const generateTags = (title, description, topic) => {
@@ -826,7 +941,7 @@
     };
     
     // Helper function to retry async operations with delay
-    const retryOperation = async (operation, retries = 5, delay = 5000) => {
+    const retryOperation = async (operation, retries = MAX_RETRIES, delay = RETRY_DELAY) => {
       let lastError;
       
       for (let i = 0; i < retries; i++) {
@@ -836,16 +951,43 @@
           console.log(`Attempt ${i + 1} failed. Retrying in ${delay/1000} seconds...`, error);
           lastError = error;
           
-          // The function doesn't have access to setStatus, so we'll log to console instead
-          console.log(`Operation failed. Attempt ${i + 1}/${retries}. Retrying in ${delay/1000} seconds...`);
-          
-          // Wait before retrying with increased delay for each retry
-          await new Promise(resolve => setTimeout(resolve, delay * (i + 1)));
+          // Wait before retrying
+          await new Promise(resolve => setTimeout(resolve, delay));
         }
       }
       
       // If we've exhausted all retries, throw the last error
       throw lastError;
+    };
+    
+    // Helper function to save generation state
+    const saveGenerationState = async (room, state) => {
+      try {
+        // Check if we already have a state record for this generation
+        const existingStates = room.collection(GENERATION_STATE_TYPE)
+          .filter({ generationId: state.generationId })
+          .getList();
+        
+        if (existingStates.length > 0) {
+          // Update existing state
+          await room.collection(GENERATION_STATE_TYPE).update(existingStates[0].id, {
+            ...state,
+            updatedAt: new Date().toISOString()
+          });
+          return existingStates[0].id;
+        } else {
+          // Create new state
+          const savedState = await room.collection(GENERATION_STATE_TYPE).create({
+            ...state,
+            createdAt: new Date().toISOString(),
+            updatedAt: new Date().toISOString()
+          });
+          return savedState.id;
+        }
+      } catch (error) {
+        console.error('Failed to save generation state:', error);
+        return null;
+      }
     };
     
     function App() {
@@ -891,6 +1033,9 @@
       const [guestAvatar, setGuestAvatar] = useState({ url: null, name: "Default" });
       const [useHostAvatarAsReference, setUseHostAvatarAsReference] = useState(false);
       const [useGuestAvatarAsReference, setUseGuestAvatarAsReference] = useState(false);
+      
+      // New state for failed generations
+      const [failedGenerations, setFailedGenerations] = useState([]);
       
       const audioRef = useRef(new Audio());
       const scriptContainerRef = useRef(null);
@@ -950,7 +1095,7 @@
         };
       }, []);
       
-      // Load podcasts and upvotes from database
+      // Load podcasts, upvotes, and failed generations from database
       useEffect(() => {
         if (!room) return;
         
@@ -962,9 +1107,23 @@
           setUpvotes(latestUpvotes);
         });
         
+        // Subscribe to failed generations
+        const failedGenerationsUnsubscribe = room.collection(GENERATION_STATE_TYPE)
+          .filter({ username: room.peers[room.clientId]?.username })
+          .subscribe((states) => {
+            const failed = states.filter(state => 
+              state.status === 'failed' || 
+              (state.error && !state.completedAt)
+            );
+            setFailedGenerations(failed.sort((a, b) => 
+              new Date(b.updatedAt || b.created_at) - new Date(a.updatedAt || a.created_at)
+            ));
+          });
+        
         return () => {
           podcastsUnsubscribe();
           upvotesUnsubscribe();
+          failedGenerationsUnsubscribe();
         };
       }, [room]);
       
@@ -1414,13 +1573,13 @@
       };
       
       // Generate a podcast
-      const generatePodcast = async () => {
+      const generatePodcast = async (isRetry = false, retryState = null) => {
         if (!room || !topic.trim()) return;
         
-        if (isGenerating) return;
+        if (isGenerating && !isRetry) return;
         
         try {
-          const genId = `gen_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
+          const genId = retryState ? retryState.generationId : `gen_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
           setGenerationId(genId);
           
           setIsGenerating(true);
@@ -1429,6 +1588,25 @@
             progress: 0,
             topic: topic
           });
+          
+          // Initialize state
+          if (!isRetry) {
+            await saveGenerationState(room, {
+              generationId: genId,
+              topic: topic,
+              currentStep: null,
+              progress: 0,
+              status: 'generating_script',
+              hostName: hostName,
+              guestName: guestName,
+              hostVoice: hostVoice,
+              guestVoice: guestVoice,
+              hostAvatar: hostAvatar,
+              guestAvatar: guestAvatar,
+              useHostAvatarAsReference: useHostAvatarAsReference,
+              useGuestAvatarAsReference: useGuestAvatarAsReference
+            });
+          }
           
           setStatus('Generating script...');
           setCurrentScript(null);
@@ -1500,13 +1678,80 @@
               }
             } catch (fixError) {
               console.error('JSON extraction failed:', fixError, 'Original content:', jsonContent);
+              
+              // Save the failed state
+              await saveGenerationState(room, {
+                generationId: genId,
+                topic: topic,
+                status: 'failed',
+                error: 'Failed to parse script data',
+                errorDetails: jsonContent,
+                progress: 10,
+                hostName: hostName,
+                guestName: guestName,
+                hostVoice: hostVoice,
+                guestVoice: guestVoice,
+                hostAvatar: hostAvatar,
+                guestAvatar: guestAvatar,
+                useHostAvatarAsReference: useHostAvatarAsReference,
+                useGuestAvatarAsReference: useGuestAvatarAsReference
+              });
+              
               throw new Error('Failed to parse script data. Please try again with a different topic.');
+            }
+          }
+          
+          // Ensure alternating speakers
+          if (scriptData && scriptData.script) {
+            let isValidScript = true;
+            const correctedScript = [];
+            let lastSpeaker = null;
+            
+            // First speaker should be the host
+            if (scriptData.script[0].speaker !== 'host') {
+              correctedScript.push({
+                speaker: 'host',
+                text: `Welcome to our podcast on ${topic}. Today we're talking about ${scriptData.title}. ${scriptData.script[0].text}`
+              });
+              lastSpeaker = 'host';
+            }
+            
+            for (const line of scriptData.script) {
+              if (lastSpeaker === line.speaker) {
+                isValidScript = false;
+                // Skip this line as it's the same speaker
+                continue;
+              }
+              
+              correctedScript.push(line);
+              lastSpeaker = line.speaker;
+            }
+            
+            if (!isValidScript) {
+              console.log('Fixed non-alternating speakers in script');
+              scriptData.script = correctedScript;
             }
           }
           
           setCurrentScript(scriptData);
           
-          const speakerAvatars = await generateSpeakerAvatars(scriptData.host, scriptData.guest);
+          // Save script state
+          await saveGenerationState(room, {
+            generationId: genId,
+            topic: topic,
+            scriptData: scriptData,
+            currentStep: generationSteps.SCRIPT,
+            progress: 15,
+            status: 'generating_avatars',
+            hostName: hostName,
+            guestName: guestName,
+            hostVoice: hostVoice,
+            guestVoice: guestVoice,
+            hostAvatar: hostAvatar,
+            guestAvatar: guestAvatar,
+            useHostAvatarAsReference: useHostAvatarAsReference,
+            useGuestAvatarAsReference: useGuestAvatarAsReference
+          });
           
           room.updatePresence({
             generationId: genId,
@@ -1514,7 +1759,26 @@
             topic: topic
           });
           
-          const imageDescriptions = await generateImageDescriptions(scriptData.script);
+          const speakerAvatars = await generateSpeakerAvatars(scriptData.host, scriptData.guest);
+          
+          // Save speaker avatars state
+          await saveGenerationState(room, {
+            generationId: genId,
+            topic: topic,
+            scriptData: scriptData,
+            speakerAvatars: speakerAvatars,
+            currentStep: generationSteps.SPEAKER_AVATARS,
+            progress: 20,
+            status: 'generating_image_descriptions',
+            hostName: hostName,
+            guestName: guestName,
+            hostVoice: hostVoice,
+            guestVoice: guestVoice,
+            hostAvatar: hostAvatar,
+            guestAvatar: guestAvatar,
+            useHostAvatarAsReference: useHostAvatarAsReference,
+            useGuestAvatarAsReference: useGuestAvatarAsReference
+          });
           
           room.updatePresence({
             generationId: genId,
@@ -1522,7 +1786,27 @@
             topic: topic
           });
           
-          const images = await generateImages(imageDescriptions);
+          const imageDescriptions = await generateImageDescriptions(scriptData.script);
+          
+          // Save image descriptions state
+          await saveGenerationState(room, {
+            generationId: genId,
+            topic: topic,
+            scriptData: scriptData,
+            speakerAvatars: speakerAvatars,
+            imageDescriptions: imageDescriptions,
+            currentStep: generationSteps.IMAGE_DESCRIPTIONS,
+            progress: 30,
+            status: 'generating_images',
+            hostName: hostName,
+            guestName: guestName,
+            hostVoice: hostVoice,
+            guestVoice: guestVoice,
+            hostAvatar: hostAvatar,
+            guestAvatar: guestAvatar,
+            useHostAvatarAsReference: useHostAvatarAsReference,
+            useGuestAvatarAsReference: useGuestAvatarAsReference
+          });
           
           room.updatePresence({
             generationId: genId,
@@ -1530,105 +1814,244 @@
             topic: topic
           });
           
-          setStatus('Generating voice for host...');
+          const images = await generateImages(imageDescriptions);
           
-          const tracks = [];
-          let progressIncrement = 60 / scriptData.script.length;
-          
-          for (let i = 0; i < scriptData.script.length; i++) {
-            const line = scriptData.script[i];
-            const isSpeakerHost = line.speaker === 'host';
-            const voiceSample = isSpeakerHost ? hostVoice.url : guestVoice.url;
-            
-            setStatus(`Generating voice for ${line.speaker} (${i+1}/${scriptData.script.length})...`);
-            
-            let ttsResult;
-            try {
-              if (voiceSample) {
-                ttsResult = await retryOperation(async () => {
-                  setStatus(`Generating voice with custom sample for ${line.speaker} (${i+1}/${scriptData.script.length})...`);
-                  return websim.textToSpeech({
-                    text: line.text,
-                    voice_sample: voiceSample
-                  });
-                });
-              } else {
-                ttsResult = await retryOperation(async () => {
-                  setStatus(`Generating voice with default voice for ${line.speaker} (${i+1}/${scriptData.script.length})...`);
-                  return websim.textToSpeech({
-                    text: line.text,
-                    voice: isSpeakerHost ? "en-US-Standard-B" : "en-US-Standard-A"
-                  });
-                });
-              }
-            } catch (ttsError) {
-              console.error(`TTS error for ${line.speaker}:`, ttsError);
-              
-              setStatus(`Custom voice failed, falling back to default voice...`);
-              ttsResult = await retryOperation(async () => {
-                return websim.textToSpeech({
-                  text: line.text,
-                  voice: isSpeakerHost ? "en-US-Standard-B" : "en-US-Standard-A"
-                });
-              });
-            }
-            
-            tracks.push({
-              speaker: line.speaker,
-              text: line.text,
-              audioUrl: ttsResult.url
-            });
-            
-            room.updatePresence({
-              generationId: genId,
-              progress: 30 + (i + 1) * progressIncrement,
-              topic: topic
-            });
-          }
-          
-          setStatus('Saving podcast...');
-          
-          const podcastData = {
-            title: scriptData.title,
-            description: scriptData.description,
+          // Save images state
+          await saveGenerationState(room, {
+            generationId: genId,
             topic: topic,
-            host: scriptData.host,
-            guest: scriptData.guest,
-            script: scriptData.script,
-            tracks: tracks,
-            images: images,
+            scriptData: scriptData,
             speakerAvatars: speakerAvatars,
-            tags: generateTags(scriptData.title, scriptData.description, topic),
-            usedCustomHostVoice: !!hostVoice.url,
-            usedCustomGuestVoice: !!guestVoice.url,
-            hostVoiceName: hostVoice.name,
-            guestVoiceName: guestVoice.name,
-            usedCustomHostAvatar: !!hostAvatar.url,
-            usedCustomGuestAvatar: !!guestAvatar.url,
+            imageDescriptions: imageDescriptions,
+            images: images,
+            currentStep: generationSteps.IMAGES,
+            progress: 50,
+            status: 'generating_audio',
+            hostName: hostName,
+            guestName: guestName,
+            hostVoice: hostVoice,
+            guestVoice: guestVoice,
+            hostAvatar: hostAvatar,
+            guestAvatar: guestAvatar,
             useHostAvatarAsReference: useHostAvatarAsReference,
             useGuestAvatarAsReference: useGuestAvatarAsReference
-          };
-          
-          const savedPodcast = await retryOperation(async () => {
-            setStatus('Saving podcast... (Attempting)');
-            return room.collection(PODCAST_TYPE).create(podcastData);
           });
           
-          setStatus('Podcast generated successfully!');
+          room.updatePresence({
+            generationId: genId,
+            progress: 50,
+            topic: topic
+          });
           
-          handlePlayPodcast(savedPodcast);
+          // Generate audio and save podcast
+          await generateAudioForPodcast(scriptData, speakerAvatars, images, genId);
           
         } catch (error) {
           console.error('Error generating podcast:', error);
-          setStatus(`Error generating podcast: ${error.message}. Please try again.`);
+          setStatus(`Error generating podcast: ${error.message}. You can retry from where it failed.`);
+          
+          if (!isRetry) {
+            // Save the error state if it's not already a retry
+            await saveGenerationState(room, {
+              generationId: genId,
+              topic: topic,
+              status: 'failed',
+              error: error.message,
+              errorDetails: error.stack,
+              progress: 0,
+              hostName: hostName,
+              guestName: guestName,
+              hostVoice: hostVoice,
+              guestVoice: guestVoice,
+              hostAvatar: hostAvatar,
+              guestAvatar: guestAvatar,
+              useHostAvatarAsReference: useHostAvatarAsReference,
+              useGuestAvatarAsReference: useGuestAvatarAsReference
+            });
+          }
+          
           room.updatePresence({
             generationId: null,
             progress: 0,
             topic: ""
           });
+          
           setIsGenerating(false);
           setGenerationId(null);
         }
+      };
+      
+      // Generate audio for podcast (extracted to be reusable)
+      const generateAudioForPodcast = async (scriptData, speakerAvatars, images, genId, existingTracks = []) => {
+        setStatus('Generating voice for speakers...');
+        
+        const tracks = [...existingTracks];
+        const startIndex = existingTracks.length;
+        let progressIncrement = 40 / (scriptData.script.length - startIndex);
+        
+        for (let i = startIndex; i < scriptData.script.length; i++) {
+          const line = scriptData.script[i];
+          const isSpeakerHost = line.speaker === 'host';
+          const voiceSample = isSpeakerHost ? hostVoice.url : guestVoice.url;
+          
+          setStatus(`Generating voice for ${line.speaker} (${i+1}/${scriptData.script.length})...`);
+          
+          let ttsResult;
+          try {
+            if (voiceSample) {
+              ttsResult = await retryOperation(async () => {
+                setStatus(`Generating voice with custom sample for ${line.speaker} (${i+1}/${scriptData.script.length})...`);
+                return websim.textToSpeech({
+                  text: line.text,
+                  voice_sample: voiceSample
+                });
+              });
+            } else {
+              ttsResult = await retryOperation(async () => {
+                setStatus(`Generating voice with default voice for ${line.speaker} (${i+1}/${scriptData.script.length})...`);
+                return websim.textToSpeech({
+                  text: line.text,
+                  voice: isSpeakerHost ? "en-male" : "en-female"
+                });
+              });
+            }
+          } catch (ttsError) {
+            console.error(`TTS error for ${line.speaker}:`, ttsError);
+            
+            setStatus(`Custom voice failed, falling back to default voice...`);
+            ttsResult = await retryOperation(async () => {
+              return websim.textToSpeech({
+                text: line.text,
+                voice: isSpeakerHost ? "en-male" : "en-female"
+              });
+            });
+          }
+          
+          tracks.push({
+            speaker: line.speaker,
+            text: line.text,
+            audioUrl: ttsResult.url
+          });
+          
+          // Save generation state after each audio track
+          await saveGenerationState(room, {
+            generationId: genId,
+            topic: topic,
+            scriptData: scriptData,
+            speakerAvatars: speakerAvatars,
+            images: images,
+            tracks: tracks,
+            currentStep: generationSteps.AUDIO,
+            progress: 50 + (i - startIndex + 1) * progressIncrement,
+            status: 'generating_audio',
+            hostName: hostName,
+            guestName: guestName,
+            hostVoice: hostVoice,
+            guestVoice: guestVoice,
+            hostAvatar: hostAvatar,
+            guestAvatar: guestAvatar,
+            useHostAvatarAsReference: useHostAvatarAsReference,
+            useGuestAvatarAsReference: useGuestAvatarAsReference
+          });
+          
+          room.updatePresence({
+            generationId: genId,
+            progress: 50 + (i - startIndex + 1) * progressIncrement,
+            topic: topic
+          });
+        }
+        
+        setStatus('Saving podcast...');
+        
+        // Update state before saving the podcast
+        await saveGenerationState(room, {
+          generationId: genId,
+          topic: topic,
+          scriptData: scriptData,
+          speakerAvatars: speakerAvatars,
+          images: images,
+          tracks: tracks,
+          currentStep: generationSteps.SAVING,
+          progress: 90,
+          status: 'saving_podcast',
+          hostName: hostName,
+          guestName: guestName,
+          hostVoice: hostVoice,
+          guestVoice: guestVoice,
+          hostAvatar: hostAvatar,
+          guestAvatar: guestAvatar,
+          useHostAvatarAsReference: useHostAvatarAsReference,
+          useGuestAvatarAsReference: useGuestAvatarAsReference
+        });
+        
+        room.updatePresence({
+          generationId: genId,
+          progress: 90,
+          topic: topic
+        });
+        
+        const podcastData = {
+          title: scriptData.title,
+          description: scriptData.description,
+          topic: topic,
+          host: scriptData.host,
+          guest: scriptData.guest,
+          script: scriptData.script,
+          tracks: tracks,
+          images: images,
+          speakerAvatars: speakerAvatars,
+          tags: generateTags(scriptData.title, scriptData.description, topic),
+          usedCustomHostVoice: !!hostVoice.url,
+          usedCustomGuestVoice: !!guestVoice.url,
+          hostVoiceName: hostVoice.name,
+          guestVoiceName: guestVoice.name,
+          usedCustomHostAvatar: !!hostAvatar.url,
+          usedCustomGuestAvatar: !!guestAvatar.url,
+          useHostAvatarAsReference: useHostAvatarAsReference,
+          useGuestAvatarAsReference: useGuestAvatarAsReference,
+          generationId: genId
+        };
+        
+        const savedPodcast = await retryOperation(async () => {
+          setStatus('Saving podcast... (Attempting)');
+          return room.collection(PODCAST_TYPE).create(podcastData);
+        });
+        
+        // Mark generation as complete
+        await saveGenerationState(room, {
+          generationId: genId,
+          topic: topic,
+          scriptData: scriptData,
+          speakerAvatars: speakerAvatars,
+          images: images,
+          tracks: tracks,
+          currentStep: generationSteps.COMPLETE,
+          progress: 100,
+          status: 'complete',
+          podcastId: savedPodcast.id,
+          completedAt: new Date().toISOString(),
+          hostName: hostName,
+          guestName: guestName,
+          hostVoice: hostVoice,
+          guestVoice: guestVoice,
+          hostAvatar: hostAvatar,
+          guestAvatar: guestAvatar,
+          useHostAvatarAsReference: useHostAvatarAsReference,
+          useGuestAvatarAsReference: useGuestAvatarAsReference
+        });
+        
+        setStatus('Podcast generated successfully!');
+        
+        room.updatePresence({
+          generationId: null,
+          progress: 0,
+          topic: ""
+        });
+        
+        setIsGenerating(false);
+        handlePlayPodcast(savedPodcast);
+        
+        return savedPodcast;
       };
       
       // Auto-generate a podcast with images
@@ -2322,6 +2745,242 @@
         );
       };
       
+      // Delete a failed generation state
+      const deleteFailedGeneration = async (stateId) => {
+        if (!room) return;
+        
+        try {
+          await room.collection(GENERATION_STATE_TYPE).delete(stateId);
+          setStatus('Failed generation deleted');
+        } catch (error) {
+          console.error('Error deleting generation state:', error);
+          setStatus('Error deleting generation state');
+        }
+      };
+      
+      // Retry a failed generation from where it left off
+      const retryFailedGeneration = async (state) => {
+        if (!room || isGenerating) return;
+        
+        try {
+          const genId = state.generationId;
+          setGenerationId(genId);
+          setTopic(state.topic);
+          
+          // Restore custom settings if available
+          if (state.hostName) setHostName(state.hostName);
+          if (state.guestName) setGuestName(state.guestName);
+          if (state.hostVoice) setHostVoice(state.hostVoice);
+          if (state.guestVoice) setGuestVoice(state.guestVoice);
+          if (state.hostAvatar) setHostAvatar(state.hostAvatar);
+          if (state.guestAvatar) setGuestAvatar(state.guestAvatar);
+          if (state.useHostAvatarAsReference !== undefined) 
+            setUseHostAvatarAsReference(state.useHostAvatarAsReference);
+          if (state.useGuestAvatarAsReference !== undefined) 
+            setUseGuestAvatarAsReference(state.useGuestAvatarAsReference);
+          
+          setIsGenerating(true);
+          
+          room.updatePresence({
+            generationId: genId,
+            progress: state.progress || 0,
+            topic: state.topic
+          });
+          
+          // Update state to retry
+          await saveGenerationState(room, {
+            ...state,
+            status: 'retrying',
+            error: null,
+            errorDetails: null
+          });
+          
+          // Determine which step to resume from based on the failure point
+          if (state.currentStep === generationSteps.SCRIPT || !state.scriptData) {
+            // Need to restart from script generation
+            setStatus('Retrying script generation...');
+            await generatePodcast(true, state);
+          } else if (state.currentStep === generationSteps.SPEAKER_AVATARS || !state.speakerAvatars) {
+            // Resume from speaker avatars
+            setCurrentScript(state.scriptData);
+            setStatus('Resuming from speaker avatar generation...');
+            
+            // Generate speaker avatars
+            const speakerAvatars = await generateSpeakerAvatars(state.scriptData.host, state.scriptData.guest);
+            
+            // Continue with image descriptions
+            const imageDescriptions = await generateImageDescriptions(state.scriptData.script);
+            const images = await generateImages(imageDescriptions);
+            
+            // Continue with audio generation
+            await generateAudioForPodcast(state.scriptData, speakerAvatars, images, genId);
+          } else if (state.currentStep === generationSteps.IMAGE_DESCRIPTIONS || !state.imageDescriptions) {
+            // Resume from image descriptions
+            setCurrentScript(state.scriptData);
+            setStatus('Resuming from image description generation...');
+            
+            // Generate image descriptions
+            const imageDescriptions = await generateImageDescriptions(state.scriptData.script);
+            const images = await generateImages(imageDescriptions);
+            
+            // Continue with audio generation
+            await generateAudioForPodcast(state.scriptData, state.speakerAvatars, images, genId);
+          } else if (state.currentStep === generationSteps.IMAGES || !state.images) {
+            // Resume from images
+            setCurrentScript(state.scriptData);
+            setStatus('Resuming from image generation...');
+            
+            // Generate images
+            const images = await generateImages(state.imageDescriptions);
+            
+            // Continue with audio generation
+            await generateAudioForPodcast(state.scriptData, state.speakerAvatars, images, genId);
+          } else if (state.currentStep === generationSteps.AUDIO || !state.tracks || state.tracks.length < state.scriptData.script.length) {
+            // Resume from audio generation
+            setCurrentScript(state.scriptData);
+            setStatus('Resuming from audio generation...');
+            
+            // Start with existing tracks or empty array
+            const existingTracks = state.tracks || [];
+            
+            // Generate remaining audio tracks
+            await generateAudioForPodcast(
+              state.scriptData, 
+              state.speakerAvatars, 
+              state.images, 
+              genId, 
+              existingTracks
+            );
+          } else {
+            // Just need to save the podcast
+            setCurrentScript(state.scriptData);
+            setStatus('Completing podcast generation...');
+            
+            const podcastData = {
+              title: state.scriptData.title,
+              description: state.scriptData.description,
+              topic: state.topic,
+              host: state.scriptData.host,
+              guest: state.scriptData.guest,
+              script: state.scriptData.script,
+              tracks: state.tracks,
+              images: state.images,
+              speakerAvatars: state.speakerAvatars,
+              tags: generateTags(state.scriptData.title, state.scriptData.description, state.topic),
+              usedCustomHostVoice: !!hostVoice.url,
+              usedCustomGuestVoice: !!guestVoice.url,
+              hostVoiceName: hostVoice.name,
+              guestVoiceName: guestVoice.name,
+              usedCustomHostAvatar: !!hostAvatar.url,
+              usedCustomGuestAvatar: !!guestAvatar.url,
+              useHostAvatarAsReference: useHostAvatarAsReference,
+              useGuestAvatarAsReference: useGuestAvatarAsReference,
+              generationId: genId
+            };
+            
+            const savedPodcast = await retryOperation(async () => {
+              setStatus('Saving podcast... (Attempting)');
+              return room.collection(PODCAST_TYPE).create(podcastData);
+            });
+            
+            // Mark generation as complete
+            await saveGenerationState(room, {
+              ...state,
+              status: 'complete',
+              error: null,
+              errorDetails: null,
+              progress: 100,
+              currentStep: generationSteps.COMPLETE,
+              podcastId: savedPodcast.id,
+              completedAt: new Date().toISOString()
+            });
+            
+            setStatus('Podcast generated successfully!');
+            handlePlayPodcast(savedPodcast);
+          }
+          
+        } catch (error) {
+          console.error('Error retrying generation:', error);
+          setStatus(`Error retrying generation: ${error.message}`);
+          
+          // Update the state with the new error
+          await saveGenerationState(room, {
+            ...state,
+            status: 'failed',
+            error: `Error retrying generation: ${error.message}`,
+            errorDetails: error.stack
+          });
+          
+          room.updatePresence({
+            generationId: null,
+            progress: 0,
+            topic: ""
+          });
+          
+          setIsGenerating(false);
+          setGenerationId(null);
+        }
+      };
+      
+      // Render failed generations section
+      const renderFailedGenerations = () => {
+        if (failedGenerations.length === 0) return null;
+        
+        return (
+          <div className="failed-generations-section">
+            <h3>Failed Generations ({failedGenerations.length})</h3>
+            {failedGenerations.map(gen => (
+              <div key={gen.id} className="failed-generation-item">
+                <div className="failed-generation-info">
+                  <strong>Topic: {gen.topic}</strong>
+                  
+                  <div className="generation-progress-bar">
+                    <div 
+                      className="generation-progress-value" 
+                      style={{ width: `${gen.progress || 0}%` }}
+                    ></div>
+                  </div>
+                  
+                  <div>
+                    Progress: {gen.progress || 0}% completed
+                    {gen.currentStep && (
+                      <span className="generation-step-badge">
+                        {stepDisplayNames[gen.currentStep] || gen.currentStep}
+                      </span>
+                    )}
+                    <span className="step-timestamp">
+                      {new Date(gen.updatedAt || gen.created_at).toLocaleString()}
+                    </span>
+                  </div>
+                  
+                  <div className="generation-error">
+                    <span className="failure-point">Error: </span>
+                    {gen.error || "Unknown error"}
+                  </div>
+                </div>
+                
+                <div className="failed-generation-actions">
+                  <button 
+                    className="retry-button"
+                    onClick={() => retryFailedGeneration(gen)}
+                    disabled={isGenerating}
+                  >
+                    Retry from {gen.progress}%
+                  </button>
+                  
+                  <button 
+                    className="delete-button"
+                    onClick={() => deleteFailedGeneration(gen.id)}
+                  >
+                    Delete
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        );
+      };
+      
       return (
         <div className="container">
           <header>
@@ -2381,6 +3040,7 @@
             </button>
             
             {renderGeneratingUsers()}
+            {renderFailedGenerations()}
             
             <div className="status">{status}</div>
           </div>
