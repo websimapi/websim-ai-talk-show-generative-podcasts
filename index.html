@@ -2217,102 +2217,95 @@
             topic: topic
           });
           
-          setActiveStep(GENERATION_STEPS.AUDIO);
           setStatus('Generating voice for host...');
           
           const tracks = [];
           let progressIncrement = 60 / scriptData.script.length;
           
-          // Check if we're resuming and already have tracks
-          if (resumingDraft && resumingDraft.tracks && resumingDraft.tracks.length === scriptData.script.length) {
-            setStatus('Using cached audio tracks from previous attempt');
-            tracks.push(...resumingDraft.tracks);
-          } else {
-            for (let i = 0; i < scriptData.script.length; i++) {
-              const line = scriptData.script[i];
-              const isSpeakerHost = line.speaker === 'host';
-              const voiceSample = isSpeakerHost ? hostVoice.url : guestVoice.url;
+          for (let i = 0; i < scriptData.script.length; i++) {
+            const line = scriptData.script[i];
+            const isSpeakerHost = line.speaker === 'host';
+            const voiceSample = isSpeakerHost ? hostVoice.url : guestVoice.url;
+            
+            // Check if this track was cached
+            const cacheKey = `track_${genId}_${i}`;
+            const cachedTrack = cacheUtils.getFromCache(cacheKey);
+            
+            if (cachedTrack) {
+              setStatus(`Using cached voice for ${line.speaker} (${i+1}/${scriptData.script.length})...`);
+              tracks.push(cachedTrack);
+            } else {
+              setStatus(`Generating voice for ${line.speaker} (${i+1}/${scriptData.script.length})...`);
               
-              // Check if this track was cached
-              const cacheKey = `track_${genId}_${i}`;
-              const cachedTrack = cacheUtils.getFromCache(cacheKey);
-              
-              if (cachedTrack) {
-                setStatus(`Using cached voice for ${line.speaker} (${i+1}/${scriptData.script.length})...`);
-                tracks.push(cachedTrack);
-              } else {
-                setStatus(`Generating voice for ${line.speaker} (${i+1}/${scriptData.script.length})...`);
-                
-                let ttsResult;
-                try {
-                  if (voiceSample) {
-                    ttsResult = await retryOperation(async () => {
-                      setStatus(`Generating voice with custom sample for ${line.speaker} (${i+1}/${scriptData.script.length})...`);
-                      return websim.textToSpeech({
-                        text: line.text,
-                        voice_sample: voiceSample
-                      });
-                    });
-                  } else {
-                    ttsResult = await retryOperation(async () => {
-                      setStatus(`Generating voice with default voice for ${line.speaker} (${i+1}/${scriptData.script.length})...`);
-                      return websim.textToSpeech({
-                        text: line.text,
-                        voice: isSpeakerHost ? "en-male" : "en-female"
-                      });
-                    });
-                  }
-                } catch (ttsError) {
-                  console.error(`TTS error for ${line.speaker}:`, ttsError);
-                  
-                  setStatus(`Custom voice failed, falling back to default voice...`);
+              let ttsResult;
+              try {
+                if (voiceSample) {
                   ttsResult = await retryOperation(async () => {
+                    setStatus(`Generating voice with custom sample for ${line.speaker} (${i+1}/${scriptData.script.length})...`);
+                    return websim.textToSpeech({
+                      text: line.text,
+                      voice_sample: voiceSample
+                    });
+                  });
+                } else {
+                  ttsResult = await retryOperation(async () => {
+                    setStatus(`Generating voice with default voice for ${line.speaker} (${i+1}/${scriptData.script.length})...`);
                     return websim.textToSpeech({
                       text: line.text,
                       voice: isSpeakerHost ? "en-male" : "en-female"
                     });
                   });
                 }
+              } catch (ttsError) {
+                console.error(`TTS error for ${line.speaker}:`, ttsError);
                 
-                const trackData = {
-                  speaker: line.speaker,
-                  text: line.text,
-                  audioUrl: ttsResult.url
-                };
-                
-                tracks.push(trackData);
-                
-                // Cache this track
-                cacheUtils.saveToCache(cacheKey, trackData);
+                setStatus(`Custom voice failed, falling back to default voice...`);
+                ttsResult = await retryOperation(async () => {
+                  return websim.textToSpeech({
+                    text: line.text,
+                    voice: isSpeakerHost ? "en-male" : "en-female"
+                  });
+                });
               }
               
-              // Update draft after each track is generated
-              cacheUtils.saveDraft({
-                generationId: genId,
-                step: GENERATION_STEPS.AUDIO,
-                topic,
-                scriptData,
-                hostVoice,
-                guestVoice,
-                hostName,
-                guestName,
-                hostAvatar,
-                guestAvatar,
-                useHostAvatarAsReference,
-                useGuestAvatarAsReference,
-                speakerAvatars,
-                imageDescriptions,
-                images,
-                tracks,
-                progress: 30 + (i + 1) * progressIncrement
-              });
+              const trackData = {
+                speaker: line.speaker,
+                text: line.text,
+                audioUrl: ttsResult.url
+              };
               
-              room.updatePresence({
-                generationId: genId,
-                progress: 30 + (i + 1) * progressIncrement,
-                topic: topic
-              });
+              tracks.push(trackData);
+              
+              // Cache this track
+              cacheUtils.saveToCache(cacheKey, trackData);
             }
+            
+            // Update draft after each track is generated
+            cacheUtils.saveDraft({
+              generationId: genId,
+              step: GENERATION_STEPS.AUDIO,
+              topic,
+              scriptData,
+              hostVoice,
+              guestVoice,
+              hostName,
+              guestName,
+              hostAvatar,
+              guestAvatar,
+              useHostAvatarAsReference,
+              useGuestAvatarAsReference,
+              speakerAvatars,
+              imageDescriptions,
+              images,
+              tracks,
+              progress: 30 + (i + 1) * progressIncrement
+            });
+            
+            room.updatePresence({
+              generationId: genId,
+              progress: 30 + (i + 1) * progressIncrement,
+              topic: topic
+            });
           }
           
           setActiveStep(GENERATION_STEPS.COMPLETE);
@@ -2672,7 +2665,7 @@
             generationId: genId,
             progress: 30,
             topic: autoTopic
-          };
+          });
           
           setStatus('Generating voice for host...');
           
