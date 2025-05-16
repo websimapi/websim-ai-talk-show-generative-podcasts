@@ -1160,6 +1160,33 @@
         }
       },
       
+      // Check if there are any unfinished drafts
+      getUnfinishedDrafts: () => {
+        try {
+          const drafts = cacheUtils.getDrafts();
+          return drafts.filter(draft => !draft.completed && !draft.error);
+        } catch (e) {
+          console.error("Error getting unfinished drafts:", e);
+          return [];
+        }
+      },
+      
+      // Find most recent draft in progress
+      getMostRecentDraft: () => {
+        try {
+          const drafts = cacheUtils.getDrafts();
+          if (drafts.length === 0) return null;
+          
+          // Sort by lastUpdated (newest first)
+          drafts.sort((a, b) => new Date(b.lastUpdated) - new Date(a.lastUpdated));
+          
+          return drafts[0];
+        } catch (e) {
+          console.error("Error getting most recent draft:", e);
+          return null;
+        }
+      },
+      
       // Clean all cache
       cleanAllCache: () => {
         try {
@@ -1208,6 +1235,8 @@
       const [resumingDraft, setResumingDraft] = useState(null);
       const [cacheSize, setCacheSize] = useState(0);
       const [storageUsed, setStorageUsed] = useState(0);
+      const [showResumePrompt, setShowResumePrompt] = useState(false);
+      const [latestDraft, setLatestDraft] = useState(null);
       
       // New state for search and filtering
       const [activeTab, setActiveTab] = useState('all');
@@ -1281,6 +1310,18 @@
         // Load drafts from localStorage
         const loadedDrafts = cacheUtils.getDrafts();
         setDrafts(loadedDrafts);
+        
+        // Check for unfinished drafts
+        const unfinishedDrafts = cacheUtils.getUnfinishedDrafts();
+        if (unfinishedDrafts.length > 0) {
+          // Find the most recent unfinished draft
+          const mostRecentDraft = unfinishedDrafts.sort(
+            (a, b) => new Date(b.lastUpdated) - new Date(a.lastUpdated)
+          )[0];
+          
+          setLatestDraft(mostRecentDraft);
+          setShowResumePrompt(true);
+        }
         
         // Update storage usage stats
         setCacheSize(cacheUtils.getCacheSizeInMB());
@@ -2013,31 +2054,70 @@
         if (isGenerating) return;
         
         try {
-          const genId = resumingDraft?.generationId || `gen_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
+          // Create a new generation ID if resuming from a draft
+          // This ensures we don't overwrite the original draft if this attempt also fails
+          let genId;
+          let isResumingGeneration = false;
+          
+          if (resumingDraft) {
+            // Create a new ID that references the original
+            genId = `gen_${Date.now()}_resumed_from_${resumingDraft.generationId.substring(0, 8)}`;
+            isResumingGeneration = true;
+            
+            // Copy the data from the original draft that we want to reuse
+            // but store it under a new ID to preserve the original
+            cacheUtils.saveDraft({
+              generationId: genId,
+              step: GENERATION_STEPS.INIT,
+              topic: resumingDraft.topic || topic,
+              hostVoice: resumingDraft.hostVoice || hostVoice,
+              guestVoice: resumingDraft.guestVoice || guestVoice,
+              hostName: resumingDraft.hostName || hostName,
+              guestName: resumingDraft.guestName || guestName,
+              hostAvatar: resumingDraft.hostAvatar || hostAvatar,
+              guestAvatar: resumingDraft.guestAvatar || guestAvatar,
+              useHostAvatarAsReference: resumingDraft.useHostAvatarAsReference !== undefined ? 
+                resumingDraft.useHostAvatarAsReference : useHostAvatarAsReference,
+              useGuestAvatarAsReference: resumingDraft.useGuestAvatarAsReference !== undefined ? 
+                resumingDraft.useGuestAvatarAsReference : useGuestAvatarAsReference,
+              originalDraftId: resumingDraft.generationId,
+              scriptData: resumingDraft.scriptData,
+              speakerAvatars: resumingDraft.speakerAvatars,
+              imageDescriptions: resumingDraft.imageDescriptions,
+              images: resumingDraft.images,
+              tracks: resumingDraft.tracks,
+              error: null,
+              progress: 5,
+              isResumed: true
+            });
+          } else {
+            genId = `gen_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
+            
+            // Initialize draft in cache with a fresh start
+            cacheUtils.saveDraft({
+              generationId: genId,
+              step: GENERATION_STEPS.INIT,
+              topic,
+              hostVoice,
+              guestVoice,
+              hostName,
+              guestName,
+              hostAvatar,
+              guestAvatar,
+              useHostAvatarAsReference,
+              useGuestAvatarAsReference,
+              error: null,
+              progress: 0
+            });
+          }
+          
           setGenerationId(genId);
           
           setIsGenerating(true);
           room.updatePresence({
             generationId: genId,
-            progress: 0,
-            topic: topic
-          });
-          
-          // Initialize draft in cache
-          cacheUtils.saveDraft({
-            generationId: genId,
-            step: GENERATION_STEPS.INIT,
-            topic,
-            hostVoice,
-            guestVoice,
-            hostName,
-            guestName,
-            hostAvatar,
-            guestAvatar,
-            useHostAvatarAsReference,
-            useGuestAvatarAsReference,
-            error: null,
-            progress: 0
+            progress: isResumingGeneration ? 5 : 0,
+            topic: resumingDraft?.topic || topic
           });
           
           // Update drafts list
@@ -2049,6 +2129,27 @@
             scriptData = resumingDraft.scriptData;
             setCurrentScript(scriptData);
             setStatus('Using cached script from previous attempt');
+            
+            // Store the script in our new draft
+            cacheUtils.saveDraft({
+              generationId: genId,
+              step: GENERATION_STEPS.SCRIPT,
+              topic: resumingDraft.topic || topic,
+              scriptData,
+              hostVoice: resumingDraft.hostVoice || hostVoice,
+              guestVoice: resumingDraft.guestVoice || guestVoice,
+              hostName: resumingDraft.hostName || hostName,
+              guestName: resumingDraft.guestName || guestName,
+              hostAvatar: resumingDraft.hostAvatar || hostAvatar,
+              guestAvatar: resumingDraft.guestAvatar || guestAvatar,
+              useHostAvatarAsReference: resumingDraft.useHostAvatarAsReference !== undefined ? 
+                resumingDraft.useHostAvatarAsReference : useHostAvatarAsReference,
+              useGuestAvatarAsReference: resumingDraft.useGuestAvatarAsReference !== undefined ? 
+                resumingDraft.useGuestAvatarAsReference : useGuestAvatarAsReference,
+              originalDraftId: resumingDraft.generationId,
+              isResumed: true,
+              progress: 10
+            });
           } else {
             setActiveStep(GENERATION_STEPS.SCRIPT);
             setStatus('Generating script...');
@@ -2190,31 +2291,121 @@
           room.updatePresence({
             generationId: genId,
             progress: 10,
-            topic: topic
+            topic: resumingDraft?.topic || topic
           });
           
-          const speakerAvatars = await generateSpeakerAvatars(scriptData.host, scriptData.guest);
+          // Generate speaker avatars or use cached ones
+          let speakerAvatars;
+          if (resumingDraft && resumingDraft.speakerAvatars) {
+            speakerAvatars = resumingDraft.speakerAvatars;
+            setStatus("Using cached avatars from previous attempt");
+            
+            // Save the reference to our new draft
+            cacheUtils.saveDraft({
+              generationId: genId,
+              step: GENERATION_STEPS.AVATARS,
+              topic: resumingDraft.topic || topic,
+              scriptData,
+              hostVoice: resumingDraft.hostVoice || hostVoice,
+              guestVoice: resumingDraft.guestVoice || guestVoice,
+              hostName: resumingDraft.hostName || hostName,
+              guestName: resumingDraft.guestName || guestName,
+              hostAvatar: resumingDraft.hostAvatar || hostAvatar,
+              guestAvatar: resumingDraft.guestAvatar || guestAvatar,
+              useHostAvatarAsReference: resumingDraft.useHostAvatarAsReference !== undefined ? 
+                resumingDraft.useHostAvatarAsReference : useHostAvatarAsReference,
+              useGuestAvatarAsReference: resumingDraft.useGuestAvatarAsReference !== undefined ? 
+                resumingDraft.useGuestAvatarAsReference : useGuestAvatarAsReference,
+              originalDraftId: resumingDraft.generationId,
+              speakerAvatars,
+              isResumed: true,
+              progress: 15
+            });
+          } else {
+            speakerAvatars = await generateSpeakerAvatars(scriptData.host, scriptData.guest);
+          }
           
           room.updatePresence({
             generationId: genId,
             progress: 15,
-            topic: topic
+            topic: resumingDraft?.topic || topic
           });
           
-          const imageDescriptions = await generateImageDescriptions(scriptData.script);
+          // Generate image descriptions or use cached ones
+          let imageDescriptions;
+          if (resumingDraft && resumingDraft.imageDescriptions) {
+            imageDescriptions = resumingDraft.imageDescriptions;
+            setStatus("Using cached image descriptions from previous attempt");
+            
+            // Save the reference to our new draft
+            cacheUtils.saveDraft({
+              generationId: genId,
+              step: GENERATION_STEPS.IMAGE_DESCRIPTIONS,
+              topic: resumingDraft.topic || topic,
+              scriptData,
+              hostVoice: resumingDraft.hostVoice || hostVoice,
+              guestVoice: resumingDraft.guestVoice || guestVoice,
+              hostName: resumingDraft.hostName || hostName,
+              guestName: resumingDraft.guestName || guestName,
+              hostAvatar: resumingDraft.hostAvatar || hostAvatar,
+              guestAvatar: resumingDraft.guestAvatar || guestAvatar,
+              useHostAvatarAsReference: resumingDraft.useHostAvatarAsReference !== undefined ? 
+                resumingDraft.useHostAvatarAsReference : useHostAvatarAsReference,
+              useGuestAvatarAsReference: resumingDraft.useGuestAvatarAsReference !== undefined ? 
+                resumingDraft.useGuestAvatarAsReference : useGuestAvatarAsReference,
+              originalDraftId: resumingDraft.generationId,
+              speakerAvatars,
+              imageDescriptions,
+              isResumed: true,
+              progress: 25
+            });
+          } else {
+            imageDescriptions = await generateImageDescriptions(scriptData.script);
+          }
           
           room.updatePresence({
             generationId: genId,
-            progress: 20,
-            topic: topic
+            progress: 25,
+            topic: resumingDraft?.topic || topic
           });
           
-          const images = await generateImages(imageDescriptions);
+          // Generate images or use cached ones
+          let images;
+          if (resumingDraft && resumingDraft.images) {
+            images = resumingDraft.images;
+            setStatus("Using cached images from previous attempt");
+            
+            // Save the reference to our new draft
+            cacheUtils.saveDraft({
+              generationId: genId,
+              step: GENERATION_STEPS.IMAGES,
+              topic: resumingDraft.topic || topic,
+              scriptData,
+              hostVoice: resumingDraft.hostVoice || hostVoice,
+              guestVoice: resumingDraft.guestVoice || guestVoice,
+              hostName: resumingDraft.hostName || hostName,
+              guestName: resumingDraft.guestName || guestName,
+              hostAvatar: resumingDraft.hostAvatar || hostAvatar,
+              guestAvatar: resumingDraft.guestAvatar || guestAvatar,
+              useHostAvatarAsReference: resumingDraft.useHostAvatarAsReference !== undefined ? 
+                resumingDraft.useHostAvatarAsReference : useHostAvatarAsReference,
+              useGuestAvatarAsReference: resumingDraft.useGuestAvatarAsReference !== undefined ? 
+                resumingDraft.useGuestAvatarAsReference : useGuestAvatarAsReference,
+              originalDraftId: resumingDraft.generationId,
+              speakerAvatars,
+              imageDescriptions,
+              images,
+              isResumed: true,
+              progress: 30
+            });
+          } else {
+            images = await generateImages(imageDescriptions);
+          }
           
           room.updatePresence({
             generationId: genId,
             progress: 30,
-            topic: topic
+            topic: resumingDraft?.topic || topic
           });
           
           setStatus('Generating voice for host...');
@@ -2222,90 +2413,129 @@
           const tracks = [];
           let progressIncrement = 60 / scriptData.script.length;
           
-          for (let i = 0; i < scriptData.script.length; i++) {
-            const line = scriptData.script[i];
-            const isSpeakerHost = line.speaker === 'host';
-            const voiceSample = isSpeakerHost ? hostVoice.url : guestVoice.url;
+          // Check if we already have tracks
+          if (resumingDraft && resumingDraft.tracks && resumingDraft.tracks.length === scriptData.script.length) {
+            setStatus("Using cached audio tracks from previous attempt");
             
-            // Check if this track was cached
-            const cacheKey = `track_${genId}_${i}`;
-            const cachedTrack = cacheUtils.getFromCache(cacheKey);
+            // Save the reference to our new draft
+            cacheUtils.saveDraft({
+              generationId: genId,
+              step: GENERATION_STEPS.AUDIO,
+              topic: resumingDraft.topic || topic,
+              scriptData,
+              hostVoice: resumingDraft.hostVoice || hostVoice,
+              guestVoice: resumingDraft.guestVoice || guestVoice,
+              hostName: resumingDraft.hostName || hostName,
+              guestName: resumingDraft.guestName || guestName,
+              hostAvatar: resumingDraft.hostAvatar || hostAvatar,
+              guestAvatar: resumingDraft.guestAvatar || guestAvatar,
+              useHostAvatarAsReference: resumingDraft.useHostAvatarAsReference !== undefined ? 
+                resumingDraft.useHostAvatarAsReference : useHostAvatarAsReference,
+              useGuestAvatarAsReference: resumingDraft.useGuestAvatarAsReference !== undefined ? 
+                resumingDraft.useGuestAvatarAsReference : useGuestAvatarAsReference,
+              originalDraftId: resumingDraft.generationId,
+              speakerAvatars,
+              imageDescriptions,
+              images,
+              tracks: resumingDraft.tracks,
+              isResumed: true,
+              progress: 90
+            });
             
-            if (cachedTrack) {
-              setStatus(`Using cached voice for ${line.speaker} (${i+1}/${scriptData.script.length})...`);
-              tracks.push(cachedTrack);
-            } else {
-              setStatus(`Generating voice for ${line.speaker} (${i+1}/${scriptData.script.length})...`);
+            tracks.push(...resumingDraft.tracks);
+          } else {
+            // Generate audio tracks or use cached individual tracks
+            for (let i = 0; i < scriptData.script.length; i++) {
+              const line = scriptData.script[i];
+              const isSpeakerHost = line.speaker === 'host';
+              const voiceSample = isSpeakerHost ? 
+                (resumingDraft?.hostVoice?.url || hostVoice.url) : 
+                (resumingDraft?.guestVoice?.url || guestVoice.url);
               
-              let ttsResult;
-              try {
-                if (voiceSample) {
-                  ttsResult = await retryOperation(async () => {
-                    setStatus(`Generating voice with custom sample for ${line.speaker} (${i+1}/${scriptData.script.length})...`);
-                    return websim.textToSpeech({
-                      text: line.text,
-                      voice_sample: voiceSample
+              // Check if this track was cached
+              const cacheKey = `track_${genId}_${i}`;
+              const cachedTrack = cacheUtils.getFromCache(cacheKey);
+              
+              if (cachedTrack) {
+                setStatus(`Using cached voice for ${line.speaker} (${i+1}/${scriptData.script.length})...`);
+                tracks.push(cachedTrack);
+              } else {
+                setStatus(`Generating voice for ${line.speaker} (${i+1}/${scriptData.script.length})...`);
+                
+                let ttsResult;
+                try {
+                  if (voiceSample) {
+                    ttsResult = await retryOperation(async () => {
+                      setStatus(`Generating voice with custom sample for ${line.speaker} (${i+1}/${scriptData.script.length})...`);
+                      return websim.textToSpeech({
+                        text: line.text,
+                        voice_sample: voiceSample
+                      });
                     });
-                  });
-                } else {
+                  } else {
+                    ttsResult = await retryOperation(async () => {
+                      setStatus(`Generating voice with default voice for ${line.speaker} (${i+1}/${scriptData.script.length})...`);
+                      return websim.textToSpeech({
+                        text: line.text,
+                        voice: isSpeakerHost ? "en-male" : "en-female"
+                      });
+                    });
+                  }
+                } catch (ttsError) {
+                  console.error(`TTS error for ${line.speaker}:`, ttsError);
+                  
+                  setStatus(`Custom voice failed, falling back to default voice...`);
                   ttsResult = await retryOperation(async () => {
-                    setStatus(`Generating voice with default voice for ${line.speaker} (${i+1}/${scriptData.script.length})...`);
                     return websim.textToSpeech({
                       text: line.text,
                       voice: isSpeakerHost ? "en-male" : "en-female"
                     });
                   });
                 }
-              } catch (ttsError) {
-                console.error(`TTS error for ${line.speaker}:`, ttsError);
                 
-                setStatus(`Custom voice failed, falling back to default voice...`);
-                ttsResult = await retryOperation(async () => {
-                  return websim.textToSpeech({
-                    text: line.text,
-                    voice: isSpeakerHost ? "en-male" : "en-female"
-                  });
-                });
+                const trackData = {
+                  speaker: line.speaker,
+                  text: line.text,
+                  audioUrl: ttsResult.url
+                };
+                
+                tracks.push(trackData);
+                
+                // Cache this track
+                cacheUtils.saveToCache(cacheKey, trackData);
               }
               
-              const trackData = {
-                speaker: line.speaker,
-                text: line.text,
-                audioUrl: ttsResult.url
-              };
+              // Update draft after each track is generated
+              cacheUtils.saveDraft({
+                generationId: genId,
+                step: GENERATION_STEPS.AUDIO,
+                topic: resumingDraft?.topic || topic,
+                scriptData,
+                hostVoice: resumingDraft?.hostVoice || hostVoice,
+                guestVoice: resumingDraft?.guestVoice || guestVoice,
+                hostName: resumingDraft?.hostName || hostName,
+                guestName: resumingDraft?.guestName || guestName,
+                hostAvatar: resumingDraft?.hostAvatar || hostAvatar,
+                guestAvatar: resumingDraft?.guestAvatar || guestAvatar,
+                useHostAvatarAsReference: resumingDraft?.useHostAvatarAsReference !== undefined ? 
+                  resumingDraft.useHostAvatarAsReference : useHostAvatarAsReference,
+                useGuestAvatarAsReference: resumingDraft?.useGuestAvatarAsReference !== undefined ? 
+                  resumingDraft.useGuestAvatarAsReference : useGuestAvatarAsReference,
+                originalDraftId: resumingDraft?.generationId,
+                speakerAvatars,
+                imageDescriptions,
+                images,
+                tracks,
+                isResumed: !!resumingDraft,
+                progress: 30 + (i + 1) * progressIncrement
+              });
               
-              tracks.push(trackData);
-              
-              // Cache this track
-              cacheUtils.saveToCache(cacheKey, trackData);
+              room.updatePresence({
+                generationId: genId,
+                progress: 30 + (i + 1) * progressIncrement,
+                topic: resumingDraft?.topic || topic
+              });
             }
-            
-            // Update draft after each track is generated
-            cacheUtils.saveDraft({
-              generationId: genId,
-              step: GENERATION_STEPS.AUDIO,
-              topic,
-              scriptData,
-              hostVoice,
-              guestVoice,
-              hostName,
-              guestName,
-              hostAvatar,
-              guestAvatar,
-              useHostAvatarAsReference,
-              useGuestAvatarAsReference,
-              speakerAvatars,
-              imageDescriptions,
-              images,
-              tracks,
-              progress: 30 + (i + 1) * progressIncrement
-            });
-            
-            room.updatePresence({
-              generationId: genId,
-              progress: 30 + (i + 1) * progressIncrement,
-              topic: topic
-            });
           }
           
           setActiveStep(GENERATION_STEPS.COMPLETE);
@@ -2314,22 +2544,24 @@
           const podcastData = {
             title: scriptData.title,
             description: scriptData.description,
-            topic: topic,
+            topic: resumingDraft?.topic || topic,
             host: scriptData.host,
             guest: scriptData.guest,
             script: scriptData.script,
             tracks: tracks,
             images: images,
             speakerAvatars: speakerAvatars,
-            tags: generateTags(scriptData.title, scriptData.description, topic),
-            usedCustomHostVoice: !!hostVoice.url,
-            usedCustomGuestVoice: !!guestVoice.url,
-            hostVoiceName: hostVoice.name,
-            guestVoiceName: guestVoice.name,
-            usedCustomHostAvatar: !!hostAvatar.url,
-            usedCustomGuestAvatar: !!guestAvatar.url,
-            useHostAvatarAsReference: useHostAvatarAsReference,
-            useGuestAvatarAsReference: useGuestAvatarAsReference
+            tags: generateTags(scriptData.title, scriptData.description, resumingDraft?.topic || topic),
+            usedCustomHostVoice: !!(resumingDraft?.hostVoice?.url || hostVoice.url),
+            usedCustomGuestVoice: !!(resumingDraft?.guestVoice?.url || guestVoice.url),
+            hostVoiceName: (resumingDraft?.hostVoice?.name || hostVoice.name),
+            guestVoiceName: (resumingDraft?.guestVoice?.name || guestVoice.name),
+            usedCustomHostAvatar: !!(resumingDraft?.hostAvatar?.url || hostAvatar.url),
+            usedCustomGuestAvatar: !!(resumingDraft?.guestAvatar?.url || guestAvatar.url),
+            useHostAvatarAsReference: (resumingDraft?.useHostAvatarAsReference !== undefined ? 
+              resumingDraft.useHostAvatarAsReference : useHostAvatarAsReference),
+            useGuestAvatarAsReference: (resumingDraft?.useGuestAvatarAsReference !== undefined ? 
+              resumingDraft.useGuestAvatarAsReference : useGuestAvatarAsReference)
           };
           
           const savedPodcast = await retryOperation(async () => {
@@ -2343,23 +2575,27 @@
           cacheUtils.saveDraft({
             generationId: genId,
             step: GENERATION_STEPS.COMPLETE,
-            topic,
+            topic: resumingDraft?.topic || topic,
             scriptData,
-            hostVoice,
-            guestVoice,
-            hostName,
-            guestName,
-            hostAvatar,
-            guestAvatar,
-            useHostAvatarAsReference,
-            useGuestAvatarAsReference,
+            hostVoice: resumingDraft?.hostVoice || hostVoice,
+            guestVoice: resumingDraft?.guestVoice || guestVoice,
+            hostName: resumingDraft?.hostName || hostName,
+            guestName: resumingDraft?.guestName || guestName,
+            hostAvatar: resumingDraft?.hostAvatar || hostAvatar,
+            guestAvatar: resumingDraft?.guestAvatar || guestAvatar,
+            useHostAvatarAsReference: resumingDraft?.useHostAvatarAsReference !== undefined ? 
+              resumingDraft.useHostAvatarAsReference : useHostAvatarAsReference,
+            useGuestAvatarAsReference: resumingDraft?.useGuestAvatarAsReference !== undefined ? 
+              resumingDraft.useGuestAvatarAsReference : useGuestAvatarAsReference,
+            originalDraftId: resumingDraft?.generationId,
             speakerAvatars,
             imageDescriptions,
             images,
             tracks,
             podcastId: savedPodcast.id,
             progress: 100,
-            completed: true
+            completed: true,
+            isResumed: !!resumingDraft
           });
           
           // Reset resuming state
@@ -2657,7 +2893,7 @@
             generationId: genId,
             progress: 20,
             topic: autoTopic
-          });
+          };
           
           const images = await generateImages(imageDescriptions);
           
@@ -2665,7 +2901,7 @@
             generationId: genId,
             progress: 30,
             topic: autoTopic
-          });
+          };
           
           setStatus('Generating voice for host...');
           
@@ -3034,6 +3270,16 @@
                 <span className="status-indicator">
                   {draft.error ? 'Error' : draft.completed ? 'Complete' : 'Draft'}
                 </span>
+                {draft.isResumed && (
+                  <span className="status-indicator" style={{ backgroundColor: "#3498db" }}>
+                    Resumed
+                  </span>
+                )}
+                {draft.originalDraftId && (
+                  <span className="status-indicator" style={{ backgroundColor: "#9b59b6" }}>
+                    Copy
+                  </span>
+                )}
               </h4>
               <div className="draft-meta">
                 Last updated: {new Date(draft.lastUpdated).toLocaleString()}
@@ -3043,6 +3289,11 @@
             <div>
               {draft.topic && <p>Topic: {draft.topic}</p>}
               {draft.error && <p className="cache-warning">Error: {draft.error}</p>}
+              {draft.originalDraftId && (
+                <p style={{ fontSize: '12px', color: '#999' }}>
+                  Based on draft: {draft.originalDraftId.substring(0, 8)}...
+                </p>
+              )}
             </div>
             
             <div className="progress-steps">
@@ -3375,8 +3626,64 @@
         );
       };
       
+      // Render resume prompt modal
+      const renderResumePrompt = () => {
+        if (!showResumePrompt || !latestDraft) return null;
+        
+        return (
+          <div style={{
+            position: 'fixed',
+            top: 0,
+            left: 0,
+            right: 0,
+            bottom: 0,
+            backgroundColor: 'rgba(0,0,0,0.7)',
+            zIndex: 1000,
+            display: 'flex',
+            justifyContent: 'center',
+            alignItems: 'center'
+          }}>
+            <div style={{
+              backgroundColor: '#282828',
+              padding: '20px',
+              borderRadius: '10px',
+              maxWidth: '500px',
+              width: '100%'
+            }}>
+              <h3>Resume Unfinished Podcast?</h3>
+              <p>We found an unfinished podcast generation about: <strong>{latestDraft.topic}</strong></p>
+              <p>It was last worked on {new Date(latestDraft.lastUpdated).toLocaleString()} and reached the {getStepName(latestDraft.step)} step.</p>
+              
+              <div style={{ 
+                display: 'flex', 
+                gap: '10px', 
+                marginTop: '20px',
+                justifyContent: 'flex-end'
+              }}>
+                <button 
+                  onClick={() => setShowResumePrompt(false)} 
+                  style={{ background: '#3E3E3E' }}
+                >
+                  Dismiss
+                </button>
+                <button 
+                  onClick={() => {
+                    setShowResumePrompt(false);
+                    resumeGeneration(latestDraft);
+                  }}
+                >
+                  Resume
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      };
+      
       return (
         <div className="container">
+          {renderResumePrompt()}
+          
           <header>
             <div className="podcast-logo">
               <img src="/podcast_logo.png" alt="AI Talk Show Logo" />
@@ -3499,90 +3806,34 @@
                   </div>
                 )}
                 
-                {playingPodcast.speakerAvatars && (
-                  <div className="avatars-container">
-                    <div>
-                      <img 
-                        src={playingPodcast.speakerAvatars.host} 
-                        alt={`${playingPodcast.host.name}`}
-                        className={`speaker-avatar ${playingPodcast.script[currentTrackIndex]?.speaker === 'host' ? 'active' : ''}`}
-                      />
-                      <div className="speaker-name host-name">{playingPodcast.host.name}</div>
-                    </div>
-                    <div>
-                      <img 
-                        src={playingPodcast.speakerAvatars.guest} 
-                        alt={`${playingPodcast.guest.name}`}
-                        className={`speaker-avatar ${playingPodcast.script[currentTrackIndex]?.speaker === 'guest' ? 'active' : ''}`}
-                      />
-                      <div className="speaker-name guest-name">{playingPodcast.guest.name}</div>
-                    </div>
+                {/* Show custom voice indicator */}
+                {(playingPodcast.usedCustomHostVoice || playingPodcast.usedCustomGuestVoice) && (
+                  <div style={{ marginTop: '5px' }}>
+                    <small>
+                      {playingPodcast.usedCustomHostVoice && (
+                        <span className="voice-badge">{playingPodcast.hostVoiceName || "Custom Host Voice"}</span>
+                      )}
+                      {playingPodcast.usedCustomGuestVoice && (
+                        <span className="voice-badge">{playingPodcast.guestVoiceName || "Custom Guest Voice"}</span>
+                      )}
+                    </small>
                   </div>
                 )}
                 
-                <div className="player-layout">
-                  <div className="player-main">
-                    <div className="section-title">
-                      <img src="/microphone.png" alt="Slideshow" width="24" height="24" />
-                      <h3>Podcast Visualization</h3>
-                    </div>
-                    
-                    {playingPodcast.images && playingPodcast.images.length > 0 && (
-                      <div className="slideshow-container">
-                        {playingPodcast.images.map((image, index) => (
-                          <img 
-                            key={index}
-                            src={image.imageUrl} 
-                            alt="Podcast visualization"
-                            className={`slideshow-image ${index === currentImageIndex ? 'active' : ''}`}
-                          />
-                        ))}
-                        {showImageCaption && (
-                          <div className="slideshow-caption">
-                            {playingPodcast.images[currentImageIndex]?.description}
-                          </div>
-                        )}
-                      </div>
-                    )}
-                    
-                    {playingPodcast.images && playingPodcast.images.length > 1 && (
-                      <div className="progress-indicator">
-                        {playingPodcast.images.map((_, index) => (
-                          <div 
-                            key={index} 
-                            className={`progress-dot ${index === currentImageIndex ? 'active' : ''}`}
-                          />
-                        ))}
-                      </div>
-                    )}
-                    
-                    <div className="player-controls">
-                      <button onClick={togglePlayback}>
-                        {isPlaying ? 'Pause' : 'Play'}
-                      </button>
-                      <button onClick={toggleCaption}>
-                        {showImageCaption ? 'Hide Caption' : 'Show Caption'}
-                      </button>
-                    </div>
-                  </div>
-                  
-                  <div className="player-script">
-                    <div className="section-title">
-                      <h3>Transcript</h3>
-                    </div>
-                    <div className="script-container" ref={scriptContainerRef}>
-                      {playingPodcast.script.map((line, index) => (
-                        <div 
-                          key={index} 
-                          className={`script-line ${index === currentTrackIndex ? 'now-playing' : ''}`}
-                        >
-                          <span className={line.speaker === 'host' ? 'host' : 'guest'}>
-                            {line.speaker === 'host' ? playingPodcast.host.name : playingPodcast.guest.name}:
-                          </span> {line.text}
-                        </div>
-                      ))}
-                    </div>
-                  </div>
+                {/* Show image count if available */}
+                {playingPodcast.images && <small> • {playingPodcast.images.length} images</small>}
+                
+                {/* Upvote button */}
+                <div 
+                  className={`upvote-button ${hasUserUpvoted(playingPodcast.id) ? 'upvoted' : ''}`}
+                  onClick={(e) => handleUpvote(playingPodcast, e)}
+                >
+                  ▲
+                </div>
+                
+                {/* Upvote count */}
+                <div className={`upvote-count ${hasUserUpvoted(playingPodcast.id) ? 'upvoted' : ''}`}>
+                  {countUpvotes(playingPodcast.id)}
                 </div>
               </div>
             ) : (
