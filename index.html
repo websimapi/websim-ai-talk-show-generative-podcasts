@@ -389,22 +389,16 @@
       const [currentScript, setCurrentScript] = useState(null);
       const [playingPodcast, setPlayingPodcast] = useState(null);
       const [currentTrackIndex, setCurrentTrackIndex] = useState(0);
-      const [podcasts, setPodcasts] = useState([]);
-      const [upvotes, setUpvotes] = useState([]);
       const [status, setStatus] = useState('Ready to generate a podcast');
       const [isPlaying, setIsPlaying] = useState(false);
       const [currentUser, setCurrentUser] = useState(null);
       const [users, setUsers] = useState({});
       const [currentImageIndex, setCurrentImageIndex] = useState(0);
-      const [showImageCaption, setShowImageCaption] = useState(true);
-      const [generationId, setGenerationId] = useState(null);
       
       // New state for podcast drafts
       const [drafts, setDrafts] = useState([]);
       const [activeStep, setActiveStep] = useState(null);
       const [resumingDraft, setResumingDraft] = useState(null);
-      const [cacheSize, setCacheSize] = useState(0);
-      const [storageUsed, setStorageUsed] = useState(0);
       
       // New state for search and filtering
       const [activeTab, setActiveTab] = useState('all');
@@ -466,7 +460,6 @@
               setUserPreferences(prefs[0]);
               setHostName(prefs[0].defaultHostName || "");
               setGuestName(prefs[0].defaultGuestName || "");
-              setShowImageCaption(prefs[0].showCaptions !== false);
             }
           } catch (error) {
             console.log("No user preferences found, using defaults");
@@ -474,6 +467,7 @@
           
           // Subscribe to presence updates to track who's generating
           newRoom.subscribePresence((presence) => {
+            setUsers(newRoom.peers);
             const generatingUsersList = Object.entries(presence)
               .filter(([_, data]) => data.generationId)
               .map(([clientId, data]) => ({
@@ -491,47 +485,12 @@
             );
             
             setIsGenerating(!!currentUserGenerating);
-            setGenerationId(currentUserGenerating?.generationId || null);
-            
-            const playbackEntry = Object.entries(presence).find(([_, data]) => data.isPlaying);
-            if (playbackEntry) {
-              const [_clientId, data] = playbackEntry;
-              if (data.podcastId && data.trackIndex !== undefined) {
-                handlePlayRequest(data.podcastId, data.trackIndex);
-              }
-            }
           });
         });
         
         // Load drafts from localStorage
         const loadedDrafts = cacheUtils.getDrafts();
         setDrafts(loadedDrafts);
-        
-        // Update storage usage stats
-        setCacheSize(cacheUtils.getCacheSizeInMB());
-        setStorageUsed(cacheUtils.getStorageUsedPercentage());
-        
-        // Set up periodic check of cache size
-        const cacheCheckInterval = setInterval(() => {
-          setCacheSize(cacheUtils.getCacheSizeInMB());
-          setStorageUsed(cacheUtils.getStorageUsedPercentage());
-        }, 60000); // Check every minute
-        
-        return () => {
-          audioRef.current.pause();
-          audioRef.current.src = '';
-          
-          // Clean up recording resources
-          if (audioStream) {
-            audioStream.getTracks().forEach(track => track.stop());
-          }
-          
-          if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
-            mediaRecorderRef.current.stop();
-          }
-          
-          clearInterval(cacheCheckInterval);
-        };
       }, []);
       
       // Load podcasts and upvotes from database
@@ -585,14 +544,6 @@
             setPlayingPodcast(null);
             setCurrentTrackIndex(0);
             setCurrentImageIndex(0);
-            
-            if (room) {
-              room.updatePresence({
-                isPlaying: false,
-                podcastId: null,
-                trackIndex: null
-              });
-            }
           }
         };
         
@@ -610,25 +561,6 @@
           audio.src = playingPodcast.tracks[currentTrackIndex].audioUrl;
           audio.play();
           setIsPlaying(true);
-          
-          if (playingPodcast.images && playingPodcast.images.length > 0) {
-            const relevantImage = playingPodcast.images.find(img => 
-              currentTrackIndex >= img.startLineIndex && currentTrackIndex <= img.endLineIndex
-            );
-            
-            if (relevantImage) {
-              const imageIndex = playingPodcast.images.indexOf(relevantImage);
-              setCurrentImageIndex(imageIndex);
-            }
-          }
-          
-          if (room) {
-            room.updatePresence({
-              isPlaying: true,
-              podcastId: playingPodcast.id,
-              trackIndex: currentTrackIndex
-            });
-          }
         }
       }, [playingPodcast, currentTrackIndex]);
       
@@ -666,9 +598,6 @@
                 const url = await websim.upload(audioBlob);
                 setHostVoice({ url, name: "Custom Voice" });
                 setStatus("Host voice sample uploaded successfully");
-                
-                // Cache voice URL
-                cacheUtils.saveToCache(`hostVoice_${new Date().getTime()}`, { url, name: "Custom Voice" });
               } catch (error) {
                 console.error("Error uploading voice sample:", error);
                 setStatus("Error uploading voice sample. Please try again.");
@@ -700,9 +629,6 @@
                 const url = await websim.upload(audioBlob);
                 setGuestVoice({ url, name: "Custom Voice" });
                 setStatus("Guest voice sample uploaded successfully");
-                
-                // Cache voice URL
-                cacheUtils.saveToCache(`guestVoice_${new Date().getTime()}`, { url, name: "Custom Voice" });
               } catch (error) {
                 console.error("Error uploading voice sample:", error);
                 setStatus("Error uploading voice sample. Please try again.");
@@ -755,15 +681,9 @@
           if (isHost) {
             setHostVoice({ url, name: file.name.substring(0, 15) });
             setStatus("Host voice sample uploaded successfully");
-            
-            // Cache voice URL
-            cacheUtils.saveToCache(`hostVoice_${new Date().getTime()}`, { url, name: file.name.substring(0, 15) });
           } else {
             setGuestVoice({ url, name: file.name.substring(0, 15) });
             setStatus("Guest voice sample uploaded successfully");
-            
-            // Cache voice URL
-            cacheUtils.saveToCache(`guestVoice_${new Date().getTime()}`, { url, name: file.name.substring(0, 15) });
           }
         } catch (error) {
           console.error("Error uploading voice sample:", error);
@@ -783,15 +703,8 @@
       // Generate image descriptions from script lines - PARALLEL VERSION
       const generateImageDescriptions = async (script) => {
         try {
-          // Check for cached image descriptions
-          if (resumingDraft && resumingDraft.imageDescriptions) {
-            setStatus("Using cached image descriptions from previous attempt");
-            return resumingDraft.imageDescriptions;
-          }
-          
           setActiveStep(GENERATION_STEPS.IMAGE_DESCRIPTIONS);
           
-          // Group lines into pairs for processing
           const linePairs = [];
           for (let i = 0; i < script.length; i += 2) {
             const line1 = script[i];
@@ -806,7 +719,6 @@
           
           setStatus(`Generating ${linePairs.length} image descriptions in parallel...`);
           
-          // Function to process a single pair
           const processLinePair = async (pair, index) => {
             const prompt = pair.line2 
               ? `${pair.line1.speaker}: "${pair.line1.text}" ${pair.line2.speaker}: "${pair.line2.text}"`
@@ -843,68 +755,14 @@
             };
           };
           
-          // Process all pairs in parallel with concurrency limit
           const imageDescriptions = await parallelProcess(
             linePairs, 
             processLinePair, 
-            CONCURRENCY_LIMITS.IMAGE_DESCRIPTIONS,
-            (progress) => {
-              // Update cache progress after each batch
-              if (generationId) {
-                const cachedDraft = cacheUtils.getDraft(generationId) || {};
-                cacheUtils.saveDraft({
-                  ...cachedDraft,
-                  generationId,
-                  step: GENERATION_STEPS.IMAGE_DESCRIPTIONS,
-                  topic,
-                  scriptData: currentScript,
-                  hostVoice,
-                  guestVoice,
-                  hostName,
-                  guestName,
-                  hostAvatar,
-                  guestAvatar,
-                  useHostAvatarAsReference,
-                  useGuestAvatarAsReference,
-                  imageDescriptionsProgress: progress,
-                  progress: 20 + Math.floor(progress * 10)
-                });
-              }
-            }
+            CONCURRENCY_LIMITS.IMAGE_DESCRIPTIONS
           );
-          
-          // Save completed descriptions to cache
-          if (generationId) {
-            const cachedDraft = cacheUtils.getDraft(generationId) || {};
-            cacheUtils.saveDraft({
-              ...cachedDraft,
-              imageDescriptions: imageDescriptions,
-              progress: 30
-            });
-          }
           
           return imageDescriptions;
         } catch (error) {
-          // Save error state to cache
-          if (generationId) {
-            const cachedDraft = cacheUtils.getDraft(generationId) || {};
-            cacheUtils.saveDraft({
-              ...cachedDraft,
-              generationId,
-              step: GENERATION_STEPS.IMAGE_DESCRIPTIONS,
-              error: error.message,
-              topic,
-              scriptData: currentScript,
-              hostVoice,
-              guestVoice,
-              hostName,
-              guestName,
-              hostAvatar,
-              guestAvatar,
-              useHostAvatarAsReference,
-              useGuestAvatarAsReference
-            });
-          }
           throw error;
         }
       };
@@ -912,12 +770,6 @@
       // Generate actual images from descriptions - PARALLEL VERSION
       const generateImages = async (imageDescriptions) => {
         try {
-          // Check for cached images
-          if (resumingDraft && resumingDraft.images) {
-            setStatus("Using cached images from previous attempt");
-            return resumingDraft.images;
-          }
-          
           setActiveStep(GENERATION_STEPS.IMAGES);
           
           setParallelTasks(prev => ({
@@ -927,121 +779,38 @@
           
           setStatus(`Generating ${imageDescriptions.length} images in parallel...`);
           
-          // Function to process a single image description
           const processImageDescription = async (desc, index) => {
-            // Check if this specific image is cached
-            const cacheKey = `image_${generationId}_${index}`;
-            const cachedImage = cacheUtils.getFromCache(cacheKey);
+            setStatus(`Generating image ${index+1}/${imageDescriptions.length} for "${desc.description.substring(0, 50)}..."`);
             
-            if (cachedImage) {
-              setStatus(`Using cached image ${index+1}/${imageDescriptions.length}`);
-              
-              setParallelTasks(prev => ({
-                ...prev,
-                images: { 
-                  ...prev.images, 
-                  completed: prev.images.completed + 1 
-                }
-              }));
-              
-              return {
-                ...desc,
-                imageUrl: cachedImage.imageUrl
-              };
-            } else {
-              setStatus(`Generating image ${index+1}/${imageDescriptions.length} for "${desc.description.substring(0, 50)}..."`);
-              
-              const imageResult = await retryOperation(async () => {
-                return websim.imageGen({
-                  prompt: desc.description,
-                  aspect_ratio: "16:9"
-                });
+            const imageResult = await retryOperation(async () => {
+              return websim.imageGen({
+                prompt: desc.description,
+                aspect_ratio: "16:9"
               });
-              
-              // Cache individual image
-              cacheUtils.saveToCache(cacheKey, {
-                imageUrl: imageResult.url
-              });
-              
-              setParallelTasks(prev => ({
-                ...prev,
-                images: { 
-                  ...prev.images, 
-                  completed: prev.images.completed + 1 
-                }
-              }));
-              
-              return {
-                ...desc,
-                imageUrl: imageResult.url
-              };
-            }
+            });
+            
+            setParallelTasks(prev => ({
+              ...prev,
+              images: { 
+                ...prev.images, 
+                completed: prev.images.completed + 1 
+              }
+            }));
+            
+            return {
+              ...desc,
+              imageUrl: imageResult.url
+            };
           };
           
-          // Process all image descriptions in parallel with concurrency limit
           const images = await parallelProcess(
             imageDescriptions, 
             processImageDescription, 
-            CONCURRENCY_LIMITS.IMAGES,
-            (progress) => {
-              // Update cache progress after each batch
-              if (generationId) {
-                const cachedDraft = cacheUtils.getDraft(generationId) || {};
-                cacheUtils.saveDraft({
-                  ...cachedDraft,
-                  generationId,
-                  step: GENERATION_STEPS.IMAGES,
-                  topic,
-                  scriptData: currentScript,
-                  hostVoice,
-                  guestVoice,
-                  hostName,
-                  guestName,
-                  hostAvatar,
-                  guestAvatar,
-                  useHostAvatarAsReference,
-                  useGuestAvatarAsReference,
-                  imageDescriptions,
-                  imagesProgress: progress,
-                  progress: 30 + Math.floor(progress * 15)
-                });
-              }
-            }
+            CONCURRENCY_LIMITS.IMAGES
           );
-          
-          // Save completed images to cache
-          if (generationId) {
-            const cachedDraft = cacheUtils.getDraft(generationId) || {};
-            cacheUtils.saveDraft({
-              ...cachedDraft,
-              images: images,
-              progress: 45
-            });
-          }
           
           return images;
         } catch (error) {
-          // Save error state to cache
-          if (generationId) {
-            const cachedDraft = cacheUtils.getDraft(generationId) || {};
-            cacheUtils.saveDraft({
-              ...cachedDraft,
-              generationId,
-              step: GENERATION_STEPS.IMAGES,
-              error: error.message,
-              topic,
-              scriptData: currentScript,
-              hostVoice,
-              guestVoice,
-              hostName,
-              guestName,
-              hostAvatar,
-              guestAvatar,
-              useHostAvatarAsReference,
-              useGuestAvatarAsReference,
-              imageDescriptions
-            });
-          }
           throw error;
         }
       };
@@ -1054,7 +823,6 @@
         
         try {
           const genId = resumingDraft?.generationId || `gen_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
-          setGenerationId(genId);
           
           setIsGenerating(true);
           room.updatePresence({
@@ -1063,210 +831,90 @@
             topic: topic
           });
           
-          // Initialize draft in cache
-          cacheUtils.saveDraft({
-            generationId: genId,
-            step: GENERATION_STEPS.INIT,
-            topic,
-            hostVoice,
-            guestVoice,
-            hostName,
-            guestName,
-            hostAvatar,
-            guestAvatar,
-            useHostAvatarAsReference,
-            useGuestAvatarAsReference,
-            error: null,
-            progress: 0
-          });
+          const scriptData;
+          setActiveStep(GENERATION_STEPS.SCRIPT);
+          setStatus('Generating script...');
           
-          // Reset parallel tasks
-          setParallelTasks({
-            imageDescriptions: { total: 0, completed: 0 },
-            images: { total: 0, completed: 0 },
-            audio: { total: 0, completed: 0 }
-          });
-          
-          // Update drafts list
-          setDrafts(cacheUtils.getDrafts());
-          
-          let scriptData;
-          // Check if we're resuming and already have script data
-          if (resumingDraft && resumingDraft.scriptData) {
-            scriptData = resumingDraft.scriptData;
-            setCurrentScript(scriptData);
-            setStatus('Using cached script from previous attempt');
-          } else {
-            setActiveStep(GENERATION_STEPS.SCRIPT);
-            setStatus('Generating script...');
-            setCurrentScript(null);
-            
-            const scriptCompletion = await retryOperation(async () => {
-              setStatus('Generating script... (Attempting)');
-              return websim.chat.completions.create({
-                messages: [
-                  {
-                    role: "system",
-                    content: `You are an AI podcast script generator. Create an engaging podcast script on the topic: "${topic}".
-                    
-                    The podcast should have two characters:
-                    1. Host - ${hostName ? `${hostName}, the podcast host` : "The main podcast host"}
-                    2. Guest - ${guestName ? `${guestName}, an expert or interesting personality` : "An expert or interesting personality"}
-                    
-                    FORMAT IS IMPORTANT: Your response must be valid JSON with the following structure:
-                    {
-                      "title": "Podcast Title",
-                      "description": "Brief description of the podcast",
-                      "host": {
-                        "name": "${hostName || "Host Name"}",
-                        "description": "Brief description of the host"
-                      },
-                      "guest": {
-                        "name": "${guestName || "Guest Name"}",
-                        "description": "Brief description of the guest and their expertise"
-                      },
-                      "script": [
-                        {"speaker": "host", "text": "Welcome to the show!"},
-                        {"speaker": "guest", "text": "Thanks for having me."},
-                        ...more lines of dialogue (15-20 total)
-                      ]
-                    }
-                    
-                    IMPORTANT: The podcast must alternate between host and guest. The host should always speak first, followed by the guest response, then host again, and so on. Never have the same speaker twice in a row.
-                    
-                    Make the conversation natural, educational and entertaining. Include some humor, facts, and good questions.
-                    
-                    DO NOT include any text outside the JSON. No markdown code fences.`
-                  }
-                ],
-                json: true
-              });
-            });
-            
-            let jsonContent = scriptCompletion.content;
-            try {
-              scriptData = JSON.parse(jsonContent);
-            } catch (jsonError) {
-              console.error('Direct JSON parsing failed:', jsonError);
-              setStatus('Attempting to fix JSON format...');
-              
-              try {
-                const jsonMatch = jsonContent.match(/\{[\s\S]*\}/);
-                if (jsonMatch) {
-                  const extractedJson = jsonMatch[0];
-                  scriptData = JSON.parse(extractedJson);
-                } else {
-                  const cleanedJson = jsonContent
-                    .replace(/```json\s*/g, '')
-                    .replace(/```\s*$/g, '')
-                    .replace(/^[^{]*/, '')
-                    .replace(/[^}]*$/, '')
-                    .trim();
+          const scriptCompletion = await retryOperation(async () => {
+            return websim.chat.completions.create({
+              messages: [
+                {
+                  role: "system",
+                  content: `You are an AI podcast script generator. Create an engaging podcast script on the topic: "${topic}".
                   
-                  scriptData = JSON.parse(cleanedJson);
+                  The podcast should have two characters:
+                  1. Host - ${hostName ? `${hostName}, the podcast host` : "The main podcast host"}
+                  2. Guest - ${guestName ? `${guestName}, an expert or interesting personality` : "An expert or interesting personality"}
+                  
+                  FORMAT IS IMPORTANT: Your response must be valid JSON with the following structure:
+                  {
+                    "title": "Podcast Title",
+                    "description": "Brief description of the podcast",
+                    "host": {
+                      "name": "${hostName || "Host Name"}",
+                      "description": "Brief description of the host"
+                    },
+                    "guest": {
+                      "name": "${guestName || "Guest Name"}",
+                      "description": "Brief description of the guest and their expertise"
+                    },
+                    "script": [
+                      {"speaker": "host", "text": "Welcome to the show!"},
+                      {"speaker": "guest", "text": "Thanks for having me."},
+                      ...more lines of dialogue (15-20 total)
+                    ]
+                  }
+                  
+                  IMPORTANT: The podcast must alternate between host and guest. The host should always speak first, followed by the guest response, then host again, and so on. Never have the same speaker twice in a row.
+                  
+                  Make the conversation natural, educational and entertaining. Include some humor, facts, and good questions.
+                  
+                  DO NOT include any text outside the JSON. No markdown code fences.`
                 }
-              } catch (fixError) {
-                console.error('JSON extraction failed:', fixError, 'Original content:', jsonContent);
-                
-                // Save error state to cache
-                cacheUtils.saveDraft({
-                  generationId: genId,
-                  step: GENERATION_STEPS.SCRIPT,
-                  error: 'Failed to parse script data. Please try again with a different topic.',
-                  topic,
-                  hostVoice,
-                  guestVoice,
-                  hostName,
-                  guestName,
-                  hostAvatar,
-                  guestAvatar,
-                  useHostAvatarAsReference,
-                  useGuestAvatarAsReference,
-                  rawScriptResponse: jsonContent,
-                  progress: 5
-                });
-                
-                throw new Error('Failed to parse script data. Please try again with a different topic.');
-              }
-            }
-            
-            // Validate script format
-            if (!scriptData.script || !Array.isArray(scriptData.script) || scriptData.script.length < 2) {
-              throw new Error('Invalid script format. Please try again.');
-            }
-            
-            // Ensure alternating speakers
-            let lastSpeaker = null;
-            const fixedScript = [];
-            
-            for (let i = 0; i < scriptData.script.length; i++) {
-              const line = scriptData.script[i];
-              // If this is the first line, make sure it's from the host
-              if (i === 0 && line.speaker !== 'host') {
-                line.speaker = 'host';
-              }
-              // If this speaker is the same as the last one, change it
-              else if (line.speaker === lastSpeaker) {
-                line.speaker = line.speaker === 'host' ? 'guest' : 'host';
-              }
-              lastSpeaker = line.speaker;
-              fixedScript.push(line);
-            }
-            
-            scriptData.script = fixedScript;
-            setCurrentScript(scriptData);
-            
-            // Save script to cache
-            cacheUtils.saveDraft({
-              generationId: genId,
-              step: GENERATION_STEPS.SCRIPT,
-              topic,
-              scriptData,
-              hostVoice,
-              guestVoice,
-              hostName,
-              guestName,
-              hostAvatar,
-              guestAvatar,
-              useHostAvatarAsReference,
-              useGuestAvatarAsReference,
-              progress: 10
+              ],
+              json: true
             });
+          });
+          
+          let jsonContent = scriptCompletion.content;
+          try {
+            scriptData = JSON.parse(jsonContent);
+          } catch (jsonError) {
+            console.error('Direct JSON parsing failed:', jsonError);
+            setStatus('Attempting to fix JSON format...');
+            
+            try {
+              const jsonMatch = jsonContent.match(/\{[\s\S]*\}/);
+              if (jsonMatch) {
+                const extractedJson = jsonMatch[0];
+                scriptData = JSON.parse(extractedJson);
+              } else {
+                const cleanedJson = jsonContent
+                  .replace(/```json\s*/g, '')
+                  .replace(/```\s*$/g, '')
+                  .replace(/^[^{]*/, '')
+                  .replace(/[^}]*$/, '')
+                  .trim();
+                
+                scriptData = JSON.parse(cleanedJson);
+              }
+            } catch (fixError) {
+              console.error('JSON extraction failed:', fixError, 'Original content:', jsonContent);
+              
+              throw new Error('Failed to parse script data. Please try again with a different topic.');
+            }
           }
           
-          room.updatePresence({
-            generationId: genId,
-            progress: 10,
-            topic: topic
-          });
+          setCurrentScript(scriptData);
           
           const speakerAvatars = await generateSpeakerAvatars(scriptData.host, scriptData.guest);
           
-          room.updatePresence({
-            generationId: genId,
-            progress: 15,
-            topic: topic
-          });
-          
           const imageDescriptions = await generateImageDescriptions(scriptData.script);
-          
-          room.updatePresence({
-            generationId: genId,
-            progress: 30,
-            topic: topic
-          });
           
           const images = await generateImages(imageDescriptions);
           
-          room.updatePresence({
-            generationId: genId,
-            progress: 45,
-            topic: topic
-          });
-          
           setStatus('Generating voice tracks in parallel...');
           
-          // Prepare all script lines for parallel processing
           const scriptLines = scriptData.script.map((line, index) => ({
             line,
             index
@@ -1277,53 +925,24 @@
             audio: { total: scriptLines.length, completed: 0 }
           }));
           
-          // Function to process a single audio track
           const processScriptLine = async (item, index) => {
             const line = item.line;
             const lineIndex = item.index;
             const isSpeakerHost = line.speaker === 'host';
             const voiceSample = isSpeakerHost ? hostVoice.url : guestVoice.url;
             
-            // Check if this track was cached
-            const cacheKey = `track_${genId}_${lineIndex}`;
-            const cachedTrack = cacheUtils.getFromCache(cacheKey);
+            setStatus(`Generating voice for ${line.speaker} (${index+1}/${scriptLines.length})...`);
             
-            if (cachedTrack) {
-              setStatus(`Using cached voice for ${line.speaker} (${index+1}/${scriptLines.length})...`);
-              
-              setParallelTasks(prev => ({
-                ...prev,
-                audio: { 
-                  ...prev.audio, 
-                  completed: prev.audio.completed + 1 
-                }
-              }));
-              
-              return cachedTrack;
-            } else {
-              setStatus(`Generating voice for ${line.speaker} (${index+1}/${scriptLines.length})...`);
-              
-              let ttsResult;
-              try {
-                if (voiceSample) {
-                  ttsResult = await retryOperation(async () => {
-                    return websim.textToSpeech({
-                      text: line.text,
-                      voice_sample: voiceSample
-                    });
+            let ttsResult;
+            try {
+              if (voiceSample) {
+                ttsResult = await retryOperation(async () => {
+                  return websim.textToSpeech({
+                    text: line.text,
+                    voice_sample: voiceSample
                   });
-                } else {
-                  ttsResult = await retryOperation(async () => {
-                    return websim.textToSpeech({
-                      text: line.text,
-                      voice: isSpeakerHost ? "en-male" : "en-female"
-                    });
-                  });
-                }
-              } catch (ttsError) {
-                console.error(`TTS error for ${line.speaker}:`, ttsError);
-                
-                setStatus(`Custom voice failed, falling back to default voice...`);
+                });
+              } else {
                 ttsResult = await retryOperation(async () => {
                   return websim.textToSpeech({
                     text: line.text,
@@ -1331,65 +950,39 @@
                   });
                 });
               }
+            } catch (ttsError) {
+              console.error(`TTS error for ${line.speaker}:`, ttsError);
               
-              const trackData = {
-                speaker: line.speaker,
-                text: line.text,
-                audioUrl: ttsResult.url
-              };
-              
-              // Cache this track
-              cacheUtils.saveToCache(cacheKey, trackData);
-              
-              setParallelTasks(prev => ({
-                ...prev,
-                audio: { 
-                  ...prev.audio, 
-                  completed: prev.audio.completed + 1 
-                }
-              }));
-              
-              return trackData;
+              setStatus(`Custom voice failed, falling back to default voice...`);
+              ttsResult = await retryOperation(async () => {
+                return websim.textToSpeech({
+                  text: line.text,
+                  voice: isSpeakerHost ? "en-male" : "en-female"
+                });
+              });
             }
+            
+            const trackData = {
+              speaker: line.speaker,
+              text: line.text,
+              audioUrl: ttsResult.url
+            };
+            
+            setParallelTasks(prev => ({
+              ...prev,
+              audio: { 
+                ...prev.audio, 
+                completed: prev.audio.completed + 1 
+              }
+            }));
+            
+            return trackData;
           };
           
-          // Process all script lines in parallel with concurrency limit
           const tracks = await parallelProcess(
             scriptLines, 
             processScriptLine, 
-            CONCURRENCY_LIMITS.AUDIO,
-            (progress) => {
-              // Update cache progress after each batch
-              if (generationId) {
-                const cachedDraft = cacheUtils.getDraft(generationId) || {};
-                cacheUtils.saveDraft({
-                  ...cachedDraft,
-                  generationId,
-                  step: GENERATION_STEPS.AUDIO,
-                  topic,
-                  scriptData,
-                  hostVoice,
-                  guestVoice,
-                  hostName,
-                  guestName,
-                  hostAvatar,
-                  guestAvatar,
-                  useHostAvatarAsReference,
-                  useGuestAvatarAsReference,
-                  speakerAvatars,
-                  imageDescriptions,
-                  images,
-                  tracksProgress: progress,
-                  progress: 45 + Math.floor(progress * 45)
-                });
-              }
-              
-              room.updatePresence({
-                generationId: genId,
-                progress: 45 + Math.floor(progress * 45),
-                topic: topic
-              });
-            }
+            CONCURRENCY_LIMITS.AUDIO
           );
           
           setActiveStep(GENERATION_STEPS.COMPLETE);
@@ -1423,155 +1016,40 @@
           
           setStatus('Podcast generated successfully!');
           
-          // Mark as complete in cache
-          cacheUtils.saveDraft({
-            generationId: genId,
-            step: GENERATION_STEPS.COMPLETE,
-            topic,
-            scriptData,
-            hostVoice,
-            guestVoice,
-            hostName,
-            guestName,
-            hostAvatar,
-            guestAvatar,
-            useHostAvatarAsReference,
-            useGuestAvatarAsReference,
-            speakerAvatars,
-            imageDescriptions,
-            images,
-            tracks,
-            podcastId: savedPodcast.id,
-            progress: 100,
-            completed: true
-          });
-          
-          // Reset resuming state
-          setResumingDraft(null);
-          
-          // Update drafts list
-          setDrafts(cacheUtils.getDrafts());
-          
           handlePlayPodcast(savedPodcast);
-          
         } catch (error) {
           console.error('Error generating podcast:', error);
           setStatus(`Error generating podcast: ${error.message}. A draft has been saved - you can resume from where you left off.`);
-          room.updatePresence({
-            generationId: null,
-            progress: 0,
-            topic: ""
-          });
           setIsGenerating(false);
-          setGenerationId(null);
-          setActiveStep(null);
-          
-          // Final error update to cache
-          if (generationId) {
-            const cachedDraft = cacheUtils.getDraft(generationId) || {};
-            cacheUtils.saveDraft({
-              ...cachedDraft,
-              error: error.message
-            });
-          }
-          
-          // Update drafts list
-          setDrafts(cacheUtils.getDrafts());
         } finally {
-          setResumingDraft(null);
           setIsGenerating(false);
-          setGenerationId(null);
-          room.updatePresence({
-            generationId: null,
-            progress: 0,
-            topic: ""
-          });
         }
-      };
-      
-      // Auto-generate podcast if no activity for 5 minutes - UPDATE WITH PARALLEL PROCESSING
-      const autoGeneratePodcast = async () => {
-        // ... existing code but with same parallel processing changes as in generatePodcast...
       };
       
       // Play a podcast
       const handlePlayPodcast = (podcast) => {
         setPlayingPodcast(podcast);
         setCurrentTrackIndex(0);
-        setCurrentImageIndex(0);
         setIsPlaying(true);
       };
       
-      // Handle play request from another user
-      const handlePlayRequest = (podcastId, trackIndex) => {
-        const podcast = podcasts.find(p => p.id === podcastId);
-        if (podcast) {
-          setPlayingPodcast(podcast);
-          setCurrentTrackIndex(trackIndex);
-          
-          if (podcast.images && podcast.images.length > 0) {
-            const relevantImage = podcast.images.find(img => 
-              trackIndex >= img.startLineIndex && trackIndex <= img.endLineIndex
-            );
-            
-            if (relevantImage) {
-              const imageIndex = podcast.images.indexOf(relevantImage);
-              setCurrentImageIndex(imageIndex);
-            }
-          }
-          
-          setIsPlaying(true);
-        }
-      };
-      
-      // Pause/resume playback
-      const togglePlayback = () => {
-        if (isPlaying) {
-          audioRef.current.pause();
-          setIsPlaying(false);
-          if (room) {
-            room.updatePresence({
-              isPlaying: false
-            });
-          }
-        } else {
-          audioRef.current.play();
-          setIsPlaying(true);
-          if (room) {
-            room.updatePresence({
-              isPlaying: true,
-              podcastId: playingPodcast.id,
-              trackIndex: currentTrackIndex
-            });
-          }
-        }
-      };
-      
-      // Toggle caption visibility
-      const toggleCaption = () => {
-        setShowImageCaption(!showImageCaption);
-      };
-      
-      // Handle podcast upvote
+      // Handle upvote
       const handleUpvote = async (podcast, event) => {
         event.stopPropagation();
         
         if (!room || !currentUser) return;
         
-        // Check if user already upvoted this podcast
         const existingUpvote = upvotes.find(
           upvote => upvote.podcastId === podcast.id && upvote.username === currentUser.username
         );
         
         if (existingUpvote) {
-          // Remove upvote
           try {
             await room.collection(PODCAST_UPVOTE_TYPE).delete(existingUpvote.id);
           } catch (error) {
             console.error('Error removing upvote:', error);
           }
         } else {
-          // Add upvote
           try {
             await room.collection(PODCAST_UPVOTE_TYPE).create({
               podcastId: podcast.id,
@@ -1587,10 +1065,8 @@
       const getFilteredPodcasts = () => {
         if (!sortedPodcasts || sortedPodcasts.length === 0) return [];
         
-        // Start with all podcasts
         let filtered = [...sortedPodcasts];
         
-        // Filter by tab selection
         if (activeTab === 'my-podcasts' && currentUser) {
           filtered = filtered.filter(podcast => podcast.username === currentUser.username);
         } else if (activeTab === 'upvoted' && currentUser) {
@@ -1599,11 +1075,8 @@
             .map(upvote => upvote.podcastId);
           
           filtered = filtered.filter(podcast => upvotedIds.includes(podcast.id));
-        } else if (activeTab === 'drafts') {
-          return []; // Drafts are handled separately
         }
         
-        // Apply search query if present
         if (searchQuery.trim()) {
           const query = searchQuery.toLowerCase().trim();
           
@@ -1645,631 +1118,6 @@
         sortedPodcasts, upvotes, activeTab, searchQuery, filterType, currentUser
       ]);
       
-      const renderGeneratingUsers = () => {
-        if (generatingUsers.length === 0) return null;
-        
-        return (
-          <div className="generators-list">
-            <h3>Current Podcast Generation 
-              <span className="generator-count">{generatingUsers.length}</span>
-            </h3>
-            {generatingUsers.map((user) => (
-              <div key={user.generationId} className="generator-item">
-                <div className="generator-info">
-                  <span className="generator-name">{user.username}</span>
-                  <span className="generator-topic">Topic: "{user.topic}"</span>
-                </div>
-                <div className="progress-bar">
-                  <div className="progress-value" style={{ width: `${user.progress}%` }}></div>
-                </div>
-              </div>
-            ))}
-          </div>
-        );
-      };
-      
-      // Render cache info section
-      const renderCacheInfo = () => {
-        return (
-          <div className="cache-info">
-            <h4>Storage & Cache</h4>
-            <div className="cache-stats">
-              <div>
-                <strong>Cache Size:</strong> {cacheSize} MB
-                <div className="cache-size">
-                  {storageUsed}% of available storage used
-                  {storageUsed > 80 && <span> - Consider clearing cache</span>}
-                </div>
-              </div>
-            </div>
-            <div className="remaining-storage">
-              <div 
-                className={`storage-used ${storageUsed > 80 ? 'storage-critical' : storageUsed > 60 ? 'storage-warning' : ''}`} 
-                style={{ width: `${storageUsed}%` }}
-              ></div>
-            </div>
-            <div className="cache-actions">
-              <button onClick={clearAllCache}>Clear All Cache</button>
-              <button onClick={() => setDrafts(cacheUtils.getDrafts())}>Refresh Drafts</button>
-            </div>
-          </div>
-        );
-      };
-      
-      // Render draft podcasts
-      const renderDrafts = () => {
-        if (drafts.length === 0) {
-          return (
-            <p className="no-results">
-              No drafts found. When a podcast generation fails or is interrupted, it will be saved here so you can resume later.
-            </p>
-          );
-        }
-        
-        return drafts.map(draft => (
-          <div 
-            key={draft.generationId} 
-            className="draft-entry"
-            onClick={() => resumeGeneration(draft)}
-          >
-            <div className="draft-info">
-              <h4>
-                {draft.scriptData?.title || (draft.topic ? `Podcast about: ${draft.topic}` : 'Untitled Draft')}
-                <span className="status-indicator">
-                  {draft.error ? 'Error' : draft.completed ? 'Complete' : 'Draft'}
-                </span>
-              </h4>
-              <div className="draft-meta">
-                Last updated: {new Date(draft.lastUpdated).toLocaleString()}
-              </div>
-            </div>
-            
-            <div>
-              {draft.topic && <p>Topic: {draft.topic}</p>}
-              {draft.error && <p className="cache-warning">Error: {draft.error}</p>}
-            </div>
-            
-            <div className="progress-steps">
-              <div className={`progress-step ${draft.step === GENERATION_STEPS.INIT ? 'active' : (draft.step && draft.step !== GENERATION_STEPS.INIT ? 'completed' : '')}`}>
-                Setup
-              </div>
-              <div className={`progress-step ${draft.step === GENERATION_STEPS.SCRIPT ? 'active' : (draft.step && ['SCRIPT', 'AVATARS', 'IMAGE_DESCRIPTIONS', 'IMAGES', 'AUDIO', 'COMPLETE'].some(s => GENERATION_STEPS[s] === draft.step) ? 'completed' : '')}`}>
-                Script
-              </div>
-              <div className={`progress-step ${draft.step === GENERATION_STEPS.AVATARS ? 'active' : (draft.step && ['AVATARS', 'IMAGE_DESCRIPTIONS', 'IMAGES', 'AUDIO', 'COMPLETE'].some(s => GENERATION_STEPS[s] === draft.step) ? 'completed' : '')}`}>
-                Avatars
-              </div>
-              <div className={`progress-step ${draft.step === GENERATION_STEPS.IMAGE_DESCRIPTIONS ? 'active' : (draft.step && ['IMAGE_DESCRIPTIONS', 'IMAGES', 'AUDIO', 'COMPLETE'].some(s => GENERATION_STEPS[s] === draft.step) ? 'completed' : '')}`}>
-                Image Descriptions
-              </div>
-              <div className={`progress-step ${draft.step === GENERATION_STEPS.IMAGES ? 'active' : (draft.step && ['IMAGES', 'AUDIO', 'COMPLETE'].some(s => GENERATION_STEPS[s] === draft.step) ? 'completed' : '')}`}>
-                Images
-              </div>
-              <div className={`progress-step ${draft.step === GENERATION_STEPS.AUDIO ? 'active' : (draft.step && ['AUDIO', 'COMPLETE'].some(s => GENERATION_STEPS[s] === draft.step) ? 'completed' : '')}`}>
-                Audio
-              </div>
-              <div className={`progress-step ${draft.step === GENERATION_STEPS.COMPLETE ? 'completed' : ''}`}>
-                Complete
-              </div>
-            </div>
-            
-            <div className="progress-bar">
-              <div 
-                className="progress-value" 
-                style={{ width: `${draft.progress || 0}%` }}
-              ></div>
-            </div>
-            
-            <div className="draft-actions">
-              <button onClick={() => resumeGeneration(draft)}>
-                {draft.completed ? 'View Details' : draft.error ? 'Try Again' : 'Resume Generation'}
-              </button>
-              <button 
-                onClick={(e) => deleteDraft(draft.generationId, e)} 
-                style={{ background: '#E91E63' }}
-              >
-                Delete
-              </button>
-            </div>
-          </div>
-        ));
-      };
-      
-      // Delete a draft
-      const deleteDraft = (generationId, event) => {
-        event.stopPropagation();
-        cacheUtils.deleteDraft(generationId);
-        setDrafts(cacheUtils.getDrafts());
-        setStatus('Draft deleted');
-      };
-      
-      // Clear all cache
-      const clearAllCache = () => {
-        const count = cacheUtils.cleanAllCache();
-        setStatus(`Cleaned ${count} cached items`);
-        setDrafts([]);
-        setCacheSize(cacheUtils.getCacheSizeInMB());
-        setStorageUsed(cacheUtils.getStorageUsedPercentage());
-      };
-      
-      // Helper to get human-readable step name
-      const getStepName = (step) => {
-        switch (step) {
-          case GENERATION_STEPS.INIT:
-            return 'initialization';
-          case GENERATION_STEPS.SCRIPT:
-            return 'script generation';
-          case GENERATION_STEPS.AVATARS:
-            return 'avatar generation';
-          case GENERATION_STEPS.IMAGE_DESCRIPTIONS:
-            return 'image descriptions';
-          case GENERATION_STEPS.IMAGES:
-            return 'image generation';
-          case GENERATION_STEPS.AUDIO:
-            return 'audio generation';
-          case GENERATION_STEPS.COMPLETE:
-            return 'completion';
-          default:
-            return 'unknown step';
-        }
-      };
-      
-      // Render parallel task progress
-      const renderParallelProgress = () => {
-        if (!isGenerating) return null;
-        
-        const hasActiveTasks = Object.values(parallelTasks).some(task => task.total > 0);
-        if (!hasActiveTasks) return null;
-        
-        return (
-          <div className="parallel-tasks">
-            {parallelTasks.imageDescriptions.total > 0 && (
-              <div className="parallel-task-item">
-                <div className="task-header">
-                  <span>Image Descriptions</span>
-                  <span>{parallelTasks.imageDescriptions.completed}/{parallelTasks.imageDescriptions.total}</span>
-                </div>
-                <div className="progress-bar">
-                  <div 
-                    className="progress-value" 
-                    style={{ 
-                      width: `${(parallelTasks.imageDescriptions.completed / parallelTasks.imageDescriptions.total) * 100}%` 
-                    }}
-                  ></div>
-                </div>
-              </div>
-            )}
-            
-            {parallelTasks.images.total > 0 && (
-              <div className="parallel-task-item">
-                <div className="task-header">
-                  <span>Images</span>
-                  <span>{parallelTasks.images.completed}/{parallelTasks.images.total}</span>
-                </div>
-                <div className="progress-bar">
-                  <div 
-                    className="progress-value" 
-                    style={{ 
-                      width: `${(parallelTasks.images.completed / parallelTasks.images.total) * 100}%` 
-                    }}
-                  ></div>
-                </div>
-              </div>
-            )}
-            
-            {parallelTasks.audio.total > 0 && (
-              <div className="parallel-task-item">
-                <div className="task-header">
-                  <span>Audio Tracks</span>
-                  <span>{parallelTasks.audio.completed}/{parallelTasks.audio.total}</span>
-                </div>
-                <div className="progress-bar">
-                  <div 
-                    className="progress-value" 
-                    style={{ 
-                      width: `${(parallelTasks.audio.completed / parallelTasks.audio.total) * 100}%` 
-                    }}
-                  ></div>
-                </div>
-              </div>
-            )}
-          </div>
-        );
-      };
-      
-      const renderAvatarUploadControls = () => {
-        return (
-          <div className="avatar-upload-section">
-            <h3 className="section-header">Speaker Avatar Images (Optional)</h3>
-            <div className="avatar-upload-grid">
-              {/* Host Avatar Controls */}
-              <div className="avatar-upload-box">
-                <h4>Host Avatar</h4>
-                <div className="avatar-preview">
-                  {hostAvatar.url ? (
-                    <img src={hostAvatar.url} alt="Host Avatar" />
-                  ) : (
-                    <span>No custom image</span>
-                  )}
-                </div>
-                
-                <div className="avatar-actions">
-                  <div className="file-input-wrapper">
-                    <label className="custom-file-upload">
-                      Upload Image
-                      <input 
-                        type="file" 
-                        accept="image/*"
-                        onChange={handleHostAvatarUpload}
-                        disabled={isGenerating}
-                      />
-                    </label>
-                  </div>
-                  
-                  {hostAvatar.url && (
-                    <button 
-                      onClick={() => clearAvatar(true)}
-                      disabled={isGenerating}
-                    >
-                      Clear
-                    </button>
-                  )}
-                </div>
-                
-                <div className="reference-mode">
-                  <label className="toggle-switch">
-                    <input
-                      type="checkbox"
-                      checked={useHostAvatarAsReference}
-                      onChange={(e) => setUseHostAvatarAsReference(e.target.checked)}
-                      disabled={!hostAvatar.url || isGenerating}
-                    />
-                    <span className="slider"></span>
-                  </label>
-                  <span className="mode-label">Use as reference for AI host avatar</span>
-                </div>
-              </div>
-              
-              {/* Guest Avatar Controls */}
-              <div className="avatar-upload-box">
-                <h4>Guest Avatar</h4>
-                <div className="avatar-preview">
-                  {guestAvatar.url ? (
-                    <img src={guestAvatar.url} alt="Guest Avatar" />
-                  ) : (
-                    <span>No custom image</span>
-                  )}
-                </div>
-                
-                <div className="avatar-actions">
-                  <div className="file-input-wrapper">
-                    <label className="custom-file-upload">
-                      Upload Image
-                      <input 
-                        type="file" 
-                        accept="image/*"
-                        onChange={handleGuestAvatarUpload}
-                        disabled={isGenerating}
-                      />
-                    </label>
-                  </div>
-                  
-                  {guestAvatar.url && (
-                    <button 
-                      onClick={() => clearAvatar(false)}
-                      disabled={isGenerating}
-                    >
-                      Clear
-                    </button>
-                  )}
-                </div>
-                
-                <div className="reference-mode">
-                  <label className="toggle-switch">
-                    <input
-                      type="checkbox"
-                      checked={useGuestAvatarAsReference}
-                      onChange={(e) => setUseGuestAvatarAsReference(e.target.checked)}
-                      disabled={!guestAvatar.url || isGenerating}
-                    />
-                    <span className="slider"></span>
-                  </label>
-                  <span className="mode-label">Use as reference for AI guest avatar</span>
-                </div>
-              </div>
-            </div>
-          </div>
-        );
-      };
-      
-      const handleHostAvatarUpload = async (event) => {
-        const file = event.target.files[0];
-        if (!file) return;
-        
-        if (!file.type.startsWith('image/')) {
-          setStatus("Please upload an image file");
-          return;
-        }
-        
-        try {
-          setStatus("Uploading host avatar...");
-          const url = await websim.upload(file);
-          setHostAvatar({ url, name: file.name.substring(0, 15) });
-          setStatus("Host avatar uploaded successfully");
-          
-          // Cache avatar URL
-          cacheUtils.saveToCache(`hostAvatar_${new Date().getTime()}`, { url, name: file.name.substring(0, 15) });
-        } catch (error) {
-          console.error("Error uploading avatar:", error);
-          setStatus("Error uploading avatar. Please try again.");
-        }
-      };
-      
-      const handleGuestAvatarUpload = async (event) => {
-        const file = event.target.files[0];
-        if (!file) return;
-        
-        if (!file.type.startsWith('image/')) {
-          setStatus("Please upload an image file");
-          return;
-        }
-        
-        try {
-          setStatus("Uploading guest avatar...");
-          const url = await websim.upload(file);
-          setGuestAvatar({ url, name: file.name.substring(0, 15) });
-          setStatus("Guest avatar uploaded successfully");
-          
-          // Cache avatar URL
-          cacheUtils.saveToCache(`guestAvatar_${new Date().getTime()}`, { url, name: file.name.substring(0, 15) });
-        } catch (error) {
-          console.error("Error uploading avatar:", error);
-          setStatus("Error uploading avatar. Please try again.");
-        }
-      };
-      
-      const clearAvatar = (isHost) => {
-        if (isHost) {
-          setHostAvatar({ url: null, name: "Default" });
-          setUseHostAvatarAsReference(false);
-        } else {
-          setGuestAvatar({ url: null, name: "Default" });
-          setUseGuestAvatarAsReference(false);
-        }
-      };
-      
-      const renderVoiceSampleControls = () => {
-        return (
-          <div className="voice-upload-section">
-            <h3 className="section-header">Voice Samples (Optional)</h3>
-            <div className="disclaimer">
-              All voice samples are used only for this podcast and processed locally. Make sure you have 
-              permission to use any voice samples you upload.
-            </div>
-            
-            <div className="voice-upload-grid">
-              {/* Host Voice Controls */}
-              <div className="voice-upload-box">
-                <h4>Host Voice Sample</h4>
-                <div className="voice-sample-controls">
-                  <button 
-                    className={`mic-button ${isRecordingHost ? 'recording' : ''}`}
-                    onClick={isRecordingHost ? stopRecording : () => startRecording(true)}
-                    disabled={isGenerating || isRecordingGuest}
-                  >
-                    <img src="/microphone.png" alt="Microphone" />
-                    {isRecordingHost ? 'Stop Recording' : 'Record Sample'}
-                  </button>
-                  
-                  <div className="file-input-wrapper">
-                    <label className="custom-file-upload">
-                      Upload Audio File
-                      <input 
-                        type="file" 
-                        accept="audio/*" 
-                        onChange={(e) => handleVoiceFileUpload(e, true)}
-                        disabled={isGenerating || isRecordingHost || isRecordingGuest}
-                      />
-                    </label>
-                  </div>
-                  
-                  {hostVoice.url && (
-                    <div className="voice-sample-preview">
-                      <audio controls src={hostVoice.url}></audio>
-                      <button 
-                        onClick={() => clearVoiceSample(true)}
-                        disabled={isGenerating}
-                      >
-                        Clear
-                      </button>
-                    </div>
-                  )}
-                  
-                  <div>
-                    {isRecordingHost && <p>Recording... (max 15 seconds)</p>}
-                    {hostVoice.url && (
-                      <p>Using custom voice: {hostVoice.name}</p>
-                    )}
-                  </div>
-                </div>
-              </div>
-              
-              {/* Guest Voice Controls */}
-              <div className="voice-upload-box">
-                <h4>Guest Voice Sample</h4>
-                <div className="voice-sample-controls">
-                  <button 
-                    className={`mic-button ${isRecordingGuest ? 'recording' : ''}`}
-                    onClick={isRecordingGuest ? stopRecording : () => startRecording(false)}
-                    disabled={isGenerating || isRecordingHost}
-                  >
-                    <img src="/microphone.png" alt="Microphone" />
-                    {isRecordingGuest ? 'Stop Recording' : 'Record Sample'}
-                  </button>
-                  
-                  <div className="file-input-wrapper">
-                    <label className="custom-file-upload">
-                      Upload Audio File
-                      <input 
-                        type="file" 
-                        accept="audio/*" 
-                        onChange={(e) => handleVoiceFileUpload(e, false)}
-                        disabled={isGenerating || isRecordingHost || isRecordingGuest}
-                      />
-                    </label>
-                  </div>
-                  
-                  {guestVoice.url && (
-                    <div className="voice-sample-preview">
-                      <audio controls src={guestVoice.url}></audio>
-                      <button 
-                        onClick={() => clearVoiceSample(false)}
-                        disabled={isGenerating}
-                      >
-                        Clear
-                      </button>
-                    </div>
-                  )}
-                  
-                  <div>
-                    {isRecordingGuest && <p>Recording... (max 15 seconds)</p>}
-                    {guestVoice.url && (
-                      <p>Using custom voice: {guestVoice.name}</p>
-                    )}
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-        );
-      };
-      
-      const generateSpeakerAvatars = async (hostInfo, guestInfo) => {
-        try {
-          // Check for cached avatars
-          if (resumingDraft && resumingDraft.speakerAvatars) {
-            setStatus("Using cached speaker avatars from previous attempt");
-            return resumingDraft.speakerAvatars;
-          }
-          
-          setActiveStep(GENERATION_STEPS.AVATARS);
-          setStatus('Generating speaker avatars...');
-          
-          let hostAvatarUrl;
-          let guestAvatarUrl;
-          
-          // Generate or use provided host avatar
-          if (hostAvatar.url && useHostAvatarAsReference) {
-            setStatus('Using uploaded host avatar as reference...');
-            const hostAvatarResult = await retryOperation(async () => {
-              return websim.imageGen({
-                prompt: `High-quality portrait of a podcast host named ${hostInfo.name}. ${hostInfo.description}. Professional, well-lit studio setting.`,
-                reference_image_url: hostAvatar.url,
-                aspect_ratio: "1:1"
-              });
-            });
-            hostAvatarUrl = hostAvatarResult.url;
-          } else {
-            setStatus('Generating host avatar...');
-            const hostAvatarResult = await retryOperation(async () => {
-              return websim.imageGen({
-                prompt: `High-quality portrait of a podcast host named ${hostInfo.name}. ${hostInfo.description}. Professional, well-lit studio setting.`,
-                aspect_ratio: "1:1"
-              });
-            });
-            hostAvatarUrl = hostAvatarResult.url;
-          }
-          
-          // Generate or use provided guest avatar
-          if (guestAvatar.url && useGuestAvatarAsReference) {
-            setStatus('Using uploaded guest avatar as reference...');
-            const guestAvatarResult = await retryOperation(async () => {
-              return websim.imageGen({
-                prompt: `High-quality portrait of a podcast guest named ${guestInfo.name}. ${guestInfo.description}. Professional, well-lit studio setting.`,
-                reference_image_url: guestAvatar.url,
-                aspect_ratio: "1:1"
-              });
-            });
-            guestAvatarUrl = guestAvatarResult.url;
-          } else {
-            setStatus('Generating guest avatar...');
-            const guestAvatarResult = await retryOperation(async () => {
-              return websim.imageGen({
-                prompt: `High-quality portrait of a podcast guest named ${guestInfo.name}. ${guestInfo.description}. Professional, well-lit studio setting.`,
-                aspect_ratio: "1:1"
-              });
-            });
-            guestAvatarUrl = guestAvatarResult.url;
-          }
-          
-          const speakerAvatars = {
-            host: hostAvatarUrl,
-            guest: guestAvatarUrl
-          };
-          
-          // Save avatars to cache
-          if (generationId) {
-            const cachedDraft = cacheUtils.getDraft(generationId) || {};
-            cacheUtils.saveDraft({
-              ...cachedDraft,
-              speakerAvatars,
-              progress: 20
-            });
-          }
-          
-          return speakerAvatars;
-        } catch (error) {
-          console.error('Error generating speaker avatars:', error);
-          setStatus('Error generating speaker avatars. Will use generic images.');
-          
-          // Return default avatars in case of error
-          return {
-            host: 'https://via.placeholder.com/150/1DB954/FFFFFF?text=Host',
-            guest: 'https://via.placeholder.com/150/E91E63/FFFFFF?text=Guest'
-          };
-        }
-      };
-      
-      const getMyPodcastsCount = () => {
-        if (!currentUser || !sortedPodcasts) return 0;
-        return sortedPodcasts.filter(podcast => podcast.username === currentUser.username).length;
-      };
-      
-      const getUpvotedCount = () => {
-        if (!currentUser || !upvotes) return 0;
-        return upvotes.filter(upvote => upvote.username === currentUser.username).length;
-      };
-      
-      const resumeGeneration = (draft) => {
-        if (draft.completed && draft.podcastId) {
-          // If completely finished, find and play the saved podcast
-          const podcast = podcasts.find(p => p.id === draft.podcastId);
-          if (podcast) {
-            handlePlayPodcast(podcast);
-            return;
-          }
-        }
-        
-        // Otherwise setup for resuming
-        setTopic(draft.topic || '');
-        setHostVoice(draft.hostVoice || { url: null, name: "Default Male" });
-        setGuestVoice(draft.guestVoice || { url: null, name: "Default Female" });
-        setHostName(draft.hostName || "");
-        setGuestName(draft.guestName || "");
-        setHostAvatar(draft.hostAvatar || { url: null, name: "Default" });
-        setGuestAvatar(draft.guestAvatar || { url: null, name: "Default" });
-        setUseHostAvatarAsReference(draft.useHostAvatarAsReference || false);
-        setUseGuestAvatarAsReference(draft.useGuestAvatarAsReference || false);
-        
-        // Set current script if available
-        if (draft.scriptData) {
-          setCurrentScript(draft.scriptData);
-        }
-        
-        setResumingDraft(draft);
-        setStatus(`Ready to resume "${draft.topic}" from ${getStepName(draft.step)}`);
-      };
-      
       return (
         <div className="container">
           <header>
@@ -2283,10 +1131,6 @@
           <div className="podcast-controls">
             <h2>Create a New Podcast</h2>
             
-            {podcastsLoading && (
-              <div className="status">Loading podcasts...</div>
-            )}
-            
             <input
               type="text"
               placeholder="Enter a podcast topic or theme..."
@@ -2297,7 +1141,7 @@
             
             <div className="host-guest-options-section">
               <h3 className="section-header">Host & Guest Configuration</h3>
-            
+              
               <div className="name-inputs-grid">
                 <div className="input-group">
                   <label>Host Name (Optional)</label>
@@ -2305,7 +1149,7 @@
                     type="text"
                     placeholder="e.g., Alex Johnson"
                     value={hostName}
-                    onChange={(e) => updateHostName(e.target.value)}
+                    onChange={(e) => setHostName(e.target.value)}
                     disabled={isGenerating}
                   />
                 </div>
@@ -2315,14 +1159,11 @@
                     type="text"
                     placeholder="e.g., Dr. Jamie Smith"
                     value={guestName}
-                    onChange={(e) => updateGuestName(e.target.value)}
+                    onChange={(e) => setGuestName(e.target.value)}
                     disabled={isGenerating}
                   />
                 </div>
               </div>
-              
-              {renderAvatarUploadControls()}
-              {renderVoiceSampleControls()}
             </div>
             
             <button 
@@ -2331,207 +1172,11 @@
             >
               {isGenerating ? 'Generating...' : 'Generate Podcast'}
             </button>
-            
-            {renderGeneratingUsers()}
-            
-            <div className="status">{status}</div>
-            
-            {isGenerating && activeStep && (
-              <div className="progress-steps">
-                <div className={`progress-step ${activeStep === GENERATION_STEPS.INIT ? 'active' : (activeStep && activeStep !== GENERATION_STEPS.INIT ? 'completed' : '')}`}>
-                  Setup
-                </div>
-                <div className={`progress-step ${activeStep === GENERATION_STEPS.SCRIPT ? 'active' : (activeStep && ['SCRIPT', 'AVATARS', 'IMAGE_DESCRIPTIONS', 'IMAGES', 'AUDIO', 'COMPLETE'].some(s => GENERATION_STEPS[s] === activeStep) ? 'completed' : '')}`}>
-                  Script
-                </div>
-                <div className={`progress-step ${activeStep === GENERATION_STEPS.AVATARS ? 'active' : (activeStep && ['AVATARS', 'IMAGE_DESCRIPTIONS', 'IMAGES', 'AUDIO', 'COMPLETE'].some(s => GENERATION_STEPS[s] === activeStep) ? 'completed' : '')}`}>
-                  Avatars
-                </div>
-                <div className={`progress-step ${activeStep === GENERATION_STEPS.IMAGE_DESCRIPTIONS ? 'active' : (activeStep && ['IMAGE_DESCRIPTIONS', 'IMAGES', 'AUDIO', 'COMPLETE'].some(s => GENERATION_STEPS[s] === activeStep) ? 'completed' : '')}`}>
-                  Image Descriptions
-                </div>
-                <div className={`progress-step ${activeStep === GENERATION_STEPS.IMAGES ? 'active' : (activeStep && ['IMAGES', 'AUDIO', 'COMPLETE'].some(s => GENERATION_STEPS[s] === activeStep) ? 'completed' : '')}`}>
-                  Images
-                </div>
-                <div className={`progress-step ${activeStep === GENERATION_STEPS.AUDIO ? 'active' : (activeStep && ['AUDIO', 'COMPLETE'].some(s => GENERATION_STEPS[s] === activeStep) ? 'completed' : '')}`}>
-                  Audio
-                </div>
-                <div className={`progress-step ${activeStep === GENERATION_STEPS.COMPLETE ? 'completed' : ''}`}>
-                  Complete
-                </div>
-              </div>
-            )}
-            
-            {renderParallelProgress()}
-          </div>
-          
-          <div className="podcast-display">
-            <h2>Now Playing</h2>
-            {playingPodcast ? (
-              <div>
-                <h3>{playingPodcast.title}</h3>
-                <p>{playingPodcast.description}</p>
-                
-                <div className="podcast-metadata">
-                  <div>
-                    <p>
-                      <span className="host">{playingPodcast.host.name}</span>: {playingPodcast.host.description}
-                      {playingPodcast.usedCustomHostVoice && (
-                        <span className="voice-badge">{playingPodcast.hostVoiceName || "Custom Voice"}</span>
-                      )}
-                    </p>
-                  </div>
-                  <div>
-                    <p>
-                      <span className="guest">{playingPodcast.guest.name}</span>: {playingPodcast.guest.description}
-                      {playingPodcast.usedCustomGuestVoice && (
-                        <span className="voice-badge">{playingPodcast.guestVoiceName || "Custom Voice"}</span>
-                      )}
-                    </p>
-                  </div>
-                </div>
-                
-                {/* Display tags if available */}
-                {playingPodcast.tags && playingPodcast.tags.length > 0 && (
-                  <div>
-                    {playingPodcast.tags.map((tag, index) => (
-                      <span key={index} className="tag">{tag}</span>
-                    ))}
-                  </div>
-                )}
-                
-                {playingPodcast.speakerAvatars && (
-                  <div className="avatars-container">
-                    <div>
-                      <img 
-                        src={playingPodcast.speakerAvatars.host} 
-                        alt={`${playingPodcast.host.name}`}
-                        className={`speaker-avatar ${playingPodcast.script[currentTrackIndex]?.speaker === 'host' ? 'active' : ''}`}
-                      />
-                      <div className="speaker-name host-name">{playingPodcast.host.name}</div>
-                    </div>
-                    <div>
-                      <img 
-                        src={playingPodcast.speakerAvatars.guest} 
-                        alt={`${playingPodcast.guest.name}`}
-                        className={`speaker-avatar ${playingPodcast.script[currentTrackIndex]?.speaker === 'guest' ? 'active' : ''}`}
-                      />
-                      <div className="speaker-name guest-name">{playingPodcast.guest.name}</div>
-                    </div>
-                  </div>
-                )}
-                
-                <div className="player-layout">
-                  <div className="player-main">
-                    <div className="section-title">
-                      <img src="/microphone.png" alt="Slideshow" width="24" height="24" />
-                      <h3>Podcast Visualization</h3>
-                    </div>
-                    
-                    {playingPodcast.images && playingPodcast.images.length > 0 && (
-                      <div className="slideshow-container">
-                        {playingPodcast.images.map((image, index) => (
-                          <img 
-                            key={index}
-                            src={image.imageUrl} 
-                            alt="Podcast visualization"
-                            className={`slideshow-image ${index === currentImageIndex ? 'active' : ''}`}
-                          />
-                        ))}
-                        {showImageCaption && (
-                          <div className="slideshow-caption">
-                            {playingPodcast.images[currentImageIndex]?.description}
-                          </div>
-                        )}
-                      </div>
-                    )}
-                    
-                    {playingPodcast.images && playingPodcast.images.length > 1 && (
-                      <div className="progress-indicator">
-                        {playingPodcast.images.map((_, index) => (
-                          <div 
-                            key={index} 
-                            className={`progress-dot ${index === currentImageIndex ? 'active' : ''}`}
-                          />
-                        ))}
-                      </div>
-                    )}
-                    
-                    <div className="player-controls">
-                      <button onClick={togglePlayback}>
-                        {isPlaying ? 'Pause' : 'Play'}
-                      </button>
-                      <button onClick={toggleCaption}>
-                        {showImageCaption ? 'Hide Caption' : 'Show Caption'}
-                      </button>
-                    </div>
-                  </div>
-                  
-                  <div className="player-script">
-                    <div className="section-title">
-                      <h3>Transcript</h3>
-                    </div>
-                    <div className="script-container" ref={scriptContainerRef}>
-                      {playingPodcast.script.map((line, index) => (
-                        <div 
-                          key={index} 
-                          className={`script-line ${index === currentTrackIndex ? 'now-playing' : ''}`}
-                        >
-                          <span className={line.speaker === 'host' ? 'host' : 'guest'}>
-                            {line.speaker === 'host' ? playingPodcast.host.name : playingPodcast.guest.name}:
-                          </span> {line.text}
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                </div>
-              </div>
-            ) : (
-              <p className="status">No podcast currently playing. Generate one or select from the list below.</p>
-            )}
           </div>
           
           <div className="podcasts-list">
             <h2>Podcast Library</h2>
             
-            <div className="library-header">
-              {renderCacheInfo()}
-              
-              {/* User preferences */}
-              <div className="user-preferences">
-                <h4>Preferences</h4>
-                <div className="preference-controls">
-                  <label className="preference-item">
-                    <input
-                      type="checkbox"
-                      checked={userPreferences.autoPlay}
-                      onChange={(e) => saveUserPreferences({
-                        ...userPreferences,
-                        autoPlay: e.target.checked
-                      })}
-                    />
-                    Auto-play new podcasts
-                  </label>
-                  <label className="preference-item">
-                    <input
-                      type="checkbox"
-                      checked={userPreferences.showCaptions}
-                      onChange={(e) => {
-                        const newValue = e.target.checked;
-                        setShowImageCaption(newValue);
-                        saveUserPreferences({
-                          ...userPreferences,
-                          showCaptions: newValue
-                        });
-                      }}
-                    />
-                    Show image captions by default
-                  </label>
-                </div>
-              </div>
-            </div>
-            
-            {/* Tab navigation */}
             <div className="podcast-tabs">
               <div 
                 className={`podcast-tab ${activeTab === 'all' ? 'active' : ''}`}
@@ -2544,178 +1189,77 @@
                 className={`podcast-tab ${activeTab === 'my-podcasts' ? 'active' : ''}`}
                 onClick={() => setActiveTab('my-podcasts')}
               >
-                My Podcasts <span className="badge-count">{getMyPodcastsCount()}</span>
+                My Podcasts 
               </div>
               
               <div 
                 className={`podcast-tab ${activeTab === 'upvoted' ? 'active' : ''}`}
                 onClick={() => setActiveTab('upvoted')}
               >
-                Upvoted <span className="badge-count">{getUpvotedCount()}</span>
-              </div>
-              
-              <div 
-                className={`podcast-tab ${activeTab === 'drafts' ? 'active' : ''}`}
-                onClick={() => setActiveTab('drafts')}
-              >
-                Drafts <span className="badge-count">{drafts.length}</span>
+                Upvoted 
               </div>
             </div>
             
-            {activeTab !== 'drafts' && (
-              /* Search and filter bar */
-              <div className="search-bar">
-                <input
-                  type="text"
-                  placeholder="Search podcasts..."
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                />
-                
-                <select 
-                  value={filterType}
-                  onChange={(e) => setFilterType(e.target.value)}
-                >
-                  <option value="title">Search by Title</option>
-                  <option value="creator">Search by Creator</option>
-                  <option value="tag">Search by Tag</option>
-                </select>
-              </div>
-            )}
+            <div className="search-bar">
+              <input
+                type="text"
+                placeholder="Search podcasts..."
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+              />
+              
+              <select 
+                value={filterType}
+                onChange={(e) => setFilterType(e.target.value)}
+              >
+                <option value="title">Search by Title</option>
+                <option value="creator">Search by Creator</option>
+                <option value="tag">Search by Tag</option>
+              </select>
+            </div>
             
-            {/* Display podcasts or drafts based on active tab */}
-            {activeTab === 'drafts' ? (
-              <div className="drafts-section">
-                <div className="drafts-header">
-                  <h3>Saved Drafts</h3>
-                  <span className="draft-count">{drafts.length} drafts</span>
-                </div>
-                {renderDrafts()}
+            {filteredPodcasts.length === 0 ? (
+              <div className="empty-state">
+                No results found
               </div>
             ) : (
-              <div className="podcasts-section">
-                {filteredPodcasts.length === 0 ? (
-                  <div className="empty-state">
-                    {sortedPodcasts.length === 0 
-                      ? (
-                        <div>
-                          <h3>No podcasts yet</h3>
-                          <p>Be the first to generate an AI podcast!</p>
-                        </div>
-                      ) : (
-                        <div>
-                          <h3>No results found</h3>
-                          <p>Try adjusting your search or filters.</p>
-                        </div>
-                      )}
+              <div className="podcasts-grid">
+                {filteredPodcasts.map(podcast => (
+                  <div 
+                    key={podcast.id} 
+                    className="podcast-card"
+                    onClick={() => handlePlayPodcast(podcast)}
+                  >
+                    <h3>{podcast.title}</h3>
+                    <p>{podcast.description}</p>
+                    
+                    <div className="creator-info">
+                      <img 
+                        src={`https://images.websim.ai/avatar/${podcast.username}`} 
+                        alt={podcast.username}
+                        className="creator-avatar"
+                      />
+                      <span className="creator-name">{podcast.username}</span>
+                    </div>
+                    
+                    <div 
+                      className={`upvote-button ${hasUserUpvoted(podcast.id) ? 'upvoted' : ''}`}
+                      onClick={(e) => handleUpvote(podcast, e)}
+                    >
+                      ▲
+                    </div>
+                    
+                    <div className="upvote-count">
+                      {countUpvotes(podcast.id)}
+                    </div>
                   </div>
-                ) : (
-                  <div className="podcasts-grid">
-                    {filteredPodcasts.map(podcast => (
-                      <div 
-                        key={podcast.id} 
-                        className={`podcast-card ${playingPodcast?.id === podcast.id ? 'now-playing' : ''}`}
-                        onClick={() => handlePlayPodcast(podcast)}
-                      >
-                        <h3>{podcast.title}</h3>
-                        <p>{podcast.description}</p>
-                        
-                        <div className="creator-info">
-                          <img 
-                            src={`https://images.websim.ai/avatar/${podcast.username}`} 
-                            alt={podcast.username}
-                            className="creator-avatar"
-                          />
-                          <span className="creator-name">{podcast.username}</span>
-                        </div>
-                        
-                        {/* Display tags */}
-                        {podcast.tags && podcast.tags.length > 0 && (
-                          <div>
-                            {podcast.tags.map((tag, index) => (
-                              <span key={index} className="tag">{tag}</span>
-                            ))}
-                          </div>
-                        )}
-                        
-                        {/* Show custom voice indicator */}
-                        {(podcast.usedCustomHostVoice || podcast.usedCustomGuestVoice) && (
-                          <div style={{ marginTop: '5px' }}>
-                            <small>
-                              {podcast.usedCustomHostVoice && (
-                                <span className="voice-badge">{podcast.hostVoiceName || "Custom Host Voice"}</span>
-                              )}
-                              {podcast.usedCustomGuestVoice && (
-                                <span className="voice-badge">{podcast.guestVoiceName || "Custom Guest Voice"}</span>
-                              )}
-                            </small>
-                          </div>
-                        )}
-                        
-                        {/* Show image count if available */}
-                        {podcast.images && <small> • {podcast.images.length} images</small>}
-                        
-                        {/* Upvote button */}
-                        <div 
-                          className={`upvote-button ${hasUserUpvoted(podcast.id) ? 'upvoted' : ''}`}
-                          onClick={(e) => handleUpvote(podcast, e)}
-                        >
-                          ▲
-                        </div>
-                        
-                        {/* Upvote count */}
-                        <div className={`upvote-count ${hasUserUpvoted(podcast.id) ? 'upvoted' : ''}`}>
-                          {countUpvotes(podcast.id)}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
+                ))}
               </div>
             )}
-          </div>
-          
-          <div className="connected-users">
-            <h3>Connected Users</h3>
-            {Object.values(users).map(user => (
-              <div key={user.id}>{user.username}</div>
-            ))}
           </div>
         </div>
       );
     }
-    
-    // Save user preferences
-    const saveUserPreferences = async (newPreferences) => {
-      if (!currentUser) return;
-      
-      try {
-        await room.collection(USER_PREFERENCES_TYPE).upsert({
-          id: currentUser.id,
-          ...newPreferences
-        });
-        setUserPreferences(newPreferences);
-      } catch (error) {
-        console.error("Error saving preferences:", error);
-      }
-    };
-    
-    // Update host/guest names and save to preferences
-    const updateHostName = (name) => {
-      setHostName(name);
-      saveUserPreferences({
-        ...userPreferences,
-        defaultHostName: name
-      });
-    };
-    
-    const updateGuestName = (name) => {
-      setGuestName(name);
-      saveUserPreferences({
-        ...userPreferences,
-        defaultGuestName: name
-      });
-    };
     
     ReactDOM.render(<App />, document.getElementById('app'));
   </script>
