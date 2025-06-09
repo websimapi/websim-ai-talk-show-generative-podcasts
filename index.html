@@ -4,960 +4,14 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>AI Talk Show: Generative Podcasts</title>
-  <style>
-    body {
-      font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
-      background: #121212;
-      color: #ffffff;
-      margin: 0;
-      padding: 20px;
-      line-height: 1.6;
-    }
-    .container {
-      max-width: 1200px;
-      margin: 0 auto;
-      padding: 20px;
-    }
-    header {
-      text-align: center;
-      margin-bottom: 30px;
-    }
-    h1 {
-      color: #1DB954;
-      margin-bottom: 10px;
-    }
-    .podcast-controls {
-      background: #282828;
-      padding: 20px;
-      border-radius: 10px;
-      margin-bottom: 20px;
-    }
-    input, button, textarea, select {
-      width: 100%;
-      padding: 12px;
-      margin-bottom: 10px;
-      border-radius: 5px;
-      border: none;
-      background: #3E3E3E;
-      color: #ffffff;
-      font-size: 16px;
-    }
-    button {
-      background: #1DB954;
-      font-weight: bold;
-      cursor: pointer;
-      transition: background 0.3s;
-    }
-    button:hover {
-      background: #1ed760;
-    }
-    button:disabled {
-      background: #666;
-      cursor: not-allowed;
-    }
-    .podcast-display {
-      background: #282828;
-      padding: 20px;
-      border-radius: 10px;
-      margin-bottom: 20px;
-    }
-    
-    /* Updated layout for better player experience */
-    .player-layout {
-      display: flex;
-      flex-direction: column;
-      gap: 20px;
-    }
-    
-    @media (min-width: 900px) {
-      .player-layout {
-        flex-direction: row;
-      }
-      .player-main {
-        flex: 3;
-      }
-      .player-script {
-        flex: 2;
+  <script type="importmap">
+    {
+      "imports": {
+        "@websim/use-query": "https://esm.websim.com/@websim/use-query",
+        "@websim/websim-socket": "https://esm.websim.com/@websim/websim-socket"
       }
     }
-    
-    .player-main, .player-script {
-      background: #1a1a1a;
-      border-radius: 10px;
-      padding: 15px;
-    }
-    
-    /* Improved slideshow container */
-    .slideshow-container {
-      width: 100%;
-      height: 350px;
-      position: relative;
-      border-radius: 10px;
-      overflow: hidden;
-      background: #1a1a1a;
-      margin-bottom: 15px;
-    }
-    
-    .slideshow-image {
-      width: 100%;
-      height: 100%;
-      object-fit: contain;
-      position: absolute;
-      top: 0;
-      left: 0;
-      opacity: 0;
-      transition: opacity 1s ease-in-out;
-    }
-    
-    .slideshow-image.active {
-      opacity: 1;
-    }
-    
-    /* Improved caption display */
-    .slideshow-caption {
-      position: absolute;
-      bottom: 0;
-      left: 0;
-      right: 0;
-      background: rgba(0, 0, 0, 0.7);
-      padding: 10px;
-      font-size: 14px;
-      text-align: center;
-      backdrop-filter: blur(5px);
-      transition: opacity 0.3s;
-      opacity: 0;
-    }
-    
-    .slideshow-container:hover .slideshow-caption {
-      opacity: 1;
-    }
-    
-    .script-container {
-      max-height: 350px;
-      overflow-y: auto;
-      padding: 10px;
-      background: #3E3E3E;
-      border-radius: 5px;
-    }
-    
-    .podcasts-list {
-      background: #282828;
-      padding: 20px;
-      border-radius: 10px;
-    }
-    .podcast-entry {
-      background: #3E3E3E;
-      padding: 15px;
-      margin-bottom: 10px;
-      border-radius: 5px;
-      cursor: pointer;
-      transition: background 0.3s;
-      position: relative;
-    }
-    .podcast-entry:hover {
-      background: #4E4E4E;
-    }
-    .now-playing {
-      border-left: 4px solid #1DB954;
-    }
-    .host {
-      color: #1DB954;
-      font-weight: bold;
-    }
-    .guest {
-      color: #E91E63;
-      font-weight: bold;
-    }
-    .status {
-      font-style: italic;
-      color: #ccc;
-      text-align: center;
-      margin: 10px 0;
-    }
-    .player-controls {
-      display: flex;
-      justify-content: center;
-      gap: 10px;
-      margin-top: 15px;
-    }
-    .player-controls button {
-      width: auto;
-      padding: 8px 15px;
-    }
-    .script-line {
-      margin-bottom: 15px;
-      padding: 8px;
-      border-radius: 5px;
-      background: rgba(255,255,255,0.05);
-    }
-    .connected-users {
-      position: fixed;
-      top: 20px;
-      right: 20px;
-      background: #282828;
-      padding: 10px;
-      border-radius: 5px;
-      max-width: 200px;
-    }
-
-    .podcast-metadata {
-      display: flex;
-      gap: 20px;
-      margin-bottom: 15px;
-      flex-wrap: wrap;
-    }
-    .podcast-metadata > div {
-      flex: 1;
-    }
-    .podcast-logo {
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      margin-bottom: 20px;
-    }
-    .podcast-logo img {
-      max-width: 150px;
-      height: auto;
-    }
-    
-    .section-title {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-      margin-bottom: 15px;
-    }
-    
-    .section-title img {
-      width: 24px;
-      height: 24px;
-    }
-    
-    .progress-indicator {
-      display: flex;
-      align-items: center;
-      margin-top: 10px;
-      gap: 5px;
-    }
-    
-    .progress-dot {
-      width: 10px;
-      height: 10px;
-      border-radius: 50%;
-      background: #3E3E3E;
-      transition: background 0.3s;
-    }
-    
-    .progress-dot.active {
-      background: #1DB954;
-    }
-    
-    /* Speaker avatars styling */
-    .avatars-container {
-      display: flex;
-      justify-content: space-around;
-      align-items: center;
-      margin: 20px 0;
-      height: 180px;
-    }
-    
-    .speaker-avatar {
-      width: 150px;
-      height: 150px;
-      transition: all 0.3s ease;
-      filter: grayscale(50%);
-      opacity: 0.7;
-      position: relative;
-    }
-    
-    .speaker-avatar.active {
-      filter: grayscale(0%);
-      opacity: 1;
-      animation: bounce 0.5s infinite alternate;
-    }
-    
-    @keyframes bounce {
-      from {
-        transform: translateY(0px);
-      }
-      to {
-        transform: translateY(-10px);
-      }
-    }
-    
-    .speaker-name {
-      text-align: center;
-      margin-top: 5px;
-      font-weight: bold;
-    }
-    
-    .host-name {
-      color: #1DB954;
-    }
-    
-    .guest-name {
-      color: #E91E63;
-    }
-    
-    /* New styles for multiple generators */
-    .generators-list {
-      background: #282828;
-      padding: 15px;
-      border-radius: 5px;
-      margin-top: 10px;
-    }
-    
-    .generator-item {
-      display: flex;
-      flex-direction: column;
-      background: #3E3E3E;
-      padding: 12px;
-      margin-bottom: 8px;
-      border-radius: 5px;
-    }
-    
-    .generator-info {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      margin-bottom: 5px;
-    }
-    
-    .generator-name {
-      font-weight: bold;
-    }
-    
-    .generator-topic {
-      font-style: italic;
-      color: #ccc;
-    }
-    
-    .progress-bar {
-      width: 100%;
-      height: 8px;
-      background: #3E3E3E;
-      border-radius: 5px;
-      margin-top: 5px;
-    }
-    
-    .progress-value {
-      height: 100%;
-      background: #1DB954;
-      border-radius: 5px;
-      transition: width 0.3s ease;
-    }
-    
-    .generator-count {
-      margin-left: 10px;
-      background: #1DB954;
-      color: #000;
-      border-radius: 50%;
-      width: 22px;
-      height: 22px;
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      font-size: 12px;
-      font-weight: bold;
-    }
-    
-    /* New styles for podcast search and filtering */
-    .podcast-tabs {
-      display: flex;
-      gap: 10px;
-      margin-bottom: 15px;
-    }
-    
-    .podcast-tab {
-      background: #3E3E3E;
-      padding: 10px 15px;
-      border-radius: 5px 5px 0 0;
-      cursor: pointer;
-      transition: background 0.3s;
-    }
-    
-    .podcast-tab:hover {
-      background: #4E4E4E;
-    }
-    
-    .podcast-tab.active {
-      background: #1DB954;
-      color: #000;
-    }
-    
-    .search-bar {
-      display: flex;
-      gap: 10px;
-      margin-bottom: 15px;
-    }
-    
-    .search-bar input {
-      flex: 3;
-      margin-bottom: 0;
-    }
-    
-    .search-bar select {
-      flex: 1;
-      margin-bottom: 0;
-    }
-    
-    .badge-count {
-      background: #1DB954;
-      color: #000;
-      border-radius: 12px;
-      padding: 2px 8px;
-      font-size: 12px;
-      margin-left: 8px;
-    }
-    
-    /* Upvote button styles */
-    .upvote-button {
-      position: absolute;
-      top: 15px;
-      right: 15px;
-      background: #3E3E3E;
-      color: #ccc;
-      border: none;
-      border-radius: 50%;
-      width: 36px;
-      height: 36px;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      cursor: pointer;
-      transition: all 0.3s;
-    }
-    
-    .upvote-button:hover {
-      background: #4E4E4E;
-    }
-    
-    .upvote-button.upvoted {
-      background: #1DB954;
-      color: #000;
-    }
-    
-    .upvote-count {
-      position: absolute;
-      top: 15px;
-      right: 60px;
-      font-weight: bold;
-      color: #ccc;
-    }
-    
-    .upvote-count.upvoted {
-      color: #1DB954;
-    }
-    
-    /* Creator info styling */
-    .creator-info {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      margin-top: 8px;
-    }
-    
-    .creator-avatar {
-      width: 24px;
-      height: 24px;
-      border-radius: 50%;
-    }
-    
-    .creator-name {
-      font-weight: bold;
-      color: #ccc;
-    }
-    
-    .no-results {
-      background: #3E3E3E;
-      padding: 15px;
-      border-radius: 5px;
-      text-align: center;
-    }
-    
-    .tag {
-      display: inline-block;
-      background: #3E3E3E;
-      color: #ccc;
-      padding: 4px 8px;
-      border-radius: 12px;
-      font-size: 12px;
-      margin-right: 5px;
-      margin-top: 5px;
-    }
-    
-    /* New styles for voice upload section */
-    .voice-upload-section {
-      margin-top: 15px;
-      background: #1a1a1a;
-      padding: 15px;
-      border-radius: 10px;
-      overflow: hidden;
-    }
-    
-    .voice-upload-grid {
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 15px;
-      margin-top: 10px;
-      width: 100%;
-    }
-    
-    @media (max-width: 768px) {
-      .voice-upload-grid {
-        grid-template-columns: 1fr;
-      }
-    }
-    
-    .voice-upload-box {
-      background: #3E3E3E;
-      padding: 15px;
-      border-radius: 8px;
-      width: 100%;
-      box-sizing: border-box;
-    }
-    
-    .voice-upload-box h4 {
-      margin-top: 0;
-      margin-bottom: 10px;
-    }
-    
-    .voice-sample-controls {
-      display: flex;
-      flex-direction: column;
-      gap: 10px;
-      width: 100%;
-    }
-    
-    .voice-sample-preview {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-      margin-top: 10px;
-      width: 100%;
-    }
-    
-    .voice-sample-preview audio {
-      flex: 1;
-      max-width: 100%;
-    }
-    
-    .disclaimer {
-      background: #E91E63;
-      color: white;
-      padding: 12px;
-      border-radius: 5px;
-      margin: 15px 0;
-      font-size: 14px;
-      line-height: 1.5;
-    }
-    
-    .mic-button {
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      gap: 10px;
-      background: #1DB954;
-      padding: 10px 15px;
-      border-radius: 5px;
-      cursor: pointer;
-      transition: all 0.3s;
-    }
-    
-    .mic-button img {
-      width: 20px;
-      height: 20px;
-    }
-    
-    .mic-button:hover {
-      background: #1ed760;
-    }
-    
-    .mic-button.recording {
-      background: #E91E63;
-      animation: pulse 1.5s infinite;
-    }
-    
-    @keyframes pulse {
-      0% {
-        opacity: 1;
-      }
-      50% {
-        opacity: 0.7;
-      }
-      100% {
-        opacity: 1;
-      }
-    }
-    
-    .file-input-wrapper {
-      position: relative;
-      overflow: hidden;
-      display: inline-block;
-      cursor: pointer;
-    }
-    
-    .file-input-wrapper input[type=file] {
-      font-size: 100px;
-      position: absolute;
-      left: 0;
-      top: 0;
-      opacity: 0;
-      cursor: pointer;
-    }
-    
-    .custom-file-upload {
-      display: inline-block;
-      padding: 10px 15px;
-      cursor: pointer;
-      background: #3E3E3E;
-      border-radius: 5px;
-      transition: background 0.3s;
-      text-align: center;
-      width: 100%;
-    }
-    
-    .custom-file-upload:hover {
-      background: #4E4E4E;
-    }
-    
-    .toggle-voice-samples {
-      background: #3E3E3E;
-      padding: 10px 15px;
-      border-radius: 5px;
-      cursor: pointer;
-      transition: all 0.3s;
-      display: flex;
-      align-items: center;
-      gap: 10px;
-      margin-top: 10px;
-    }
-    
-    .toggle-voice-samples:hover {
-      background: #4E4E4E;
-    }
-    
-    .voice-badge {
-      display: inline-block;
-      padding: 3px 8px;
-      border-radius: 12px;
-      font-size: 12px;
-      background: #1DB954;
-      color: #000;
-      margin-left: 5px;
-    }
-    
-    /* New styles for avatar upload and preview */
-    .avatar-upload-section {
-      background: #1a1a1a;
-      padding: 15px;
-      border-radius: 10px;
-      margin-top: 15px;
-    }
-    
-    .avatar-upload-grid {
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 15px;
-      margin-top: 10px;
-    }
-    
-    @media (max-width: 768px) {
-      .avatar-upload-grid {
-        grid-template-columns: 1fr;
-      }
-    }
-    
-    .avatar-upload-box {
-      background: #3E3E3E;
-      padding: 15px;
-      border-radius: 8px;
-    }
-    
-    .avatar-preview {
-      width: 120px;
-      height: 120px;
-      border-radius: 10px;
-      background: #1a1a1a;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      margin: 10px auto;
-      overflow: hidden;
-      position: relative;
-    }
-    
-    .avatar-preview img {
-      max-width: 100%;
-      max-height: 100%;
-      object-fit: cover;
-    }
-    
-    .avatar-actions {
-      display: flex;
-      gap: 10px;
-      margin-top: 10px;
-    }
-    
-    .reference-mode {
-      display: flex;
-      align-items: center;
-      margin-top: 10px;
-    }
-    
-    .toggle-switch {
-      position: relative;
-      display: inline-block;
-      width: 50px;
-      height: 24px;
-      margin-right: 10px;
-    }
-    
-    .toggle-switch input {
-      opacity: 0;
-      width: 0;
-      height: 0;
-    }
-    
-    .slider {
-      position: absolute;
-      cursor: pointer;
-      top: 0;
-      left: 0;
-      right: 0;
-      bottom: 0;
-      background-color: #3E3E3E;
-      transition: .4s;
-      border-radius: 24px;
-    }
-    
-    .slider:before {
-      position: absolute;
-      content: "";
-      height: 16px;
-      width: 16px;
-      left: 4px;
-      bottom: 4px;
-      background-color: white;
-      transition: .4s;
-      border-radius: 50%;
-    }
-    
-    input:checked + .slider {
-      background-color: #1DB954;
-    }
-    
-    input:checked + .slider:before {
-      transform: translateX(26px);
-    }
-    
-    .mode-label {
-      font-size: 12px;
-      color: #ccc;
-    }
-    
-    /* Added spacing for avatar and voice sections */
-    .host-guest-options-section {
-      margin-top: 20px;
-      border-top: 1px solid #3E3E3E;
-      padding-top: 15px;
-    }
-    
-    .section-header {
-      font-size: 18px;
-      margin-bottom: 10px;
-      color: #1DB954;
-    }
-    
-    /* Add global box-sizing to prevent overflow issues */
-    * {
-      box-sizing: border-box;
-    }
-    
-    /* Ensure inputs and other controls don't overflow */
-    input, button, textarea, select, audio {
-      max-width: 100%;
-    }
-    
-    /* New styles for cache management */
-    .cache-info {
-      background: #282828;
-      padding: 10px 15px;
-      border-radius: 5px;
-      margin-bottom: 15px;
-      font-size: 14px;
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-    }
-    
-    .cache-warning {
-      background: #E91E63;
-      color: white;
-      padding: 8px;
-      border-radius: 5px;
-      margin-bottom: 10px;
-      font-size: 14px;
-      line-height: 1.5;
-    }
-    
-    .draft-entry {
-      background: #3E3E3E;
-      padding: 15px;
-      margin-bottom: 10px;
-      border-radius: 5px;
-      position: relative;
-    }
-    
-    .draft-entry h4 {
-      margin-top: 0;
-      margin-bottom: 5px;
-    }
-    
-    .draft-entry .status-indicator {
-      display: inline-block;
-      padding: 3px 8px;
-      border-radius: 12px;
-      background: #FFC107;
-      color: #000;
-      margin-left: 5px;
-      font-size: 12px;
-      font-weight: normal;
-    }
-    
-    .draft-entry .draft-info {
-      display: flex;
-      justify-content: space-between;
-      margin-bottom: 10px;
-    }
-    
-    .draft-entry .draft-meta {
-      font-size: 12px;
-      color: #ccc;
-    }
-    
-    .draft-entry .draft-actions {
-      display: flex;
-      gap: 10px;
-      margin-top: 10px;
-    }
-    
-    .draft-entry .draft-actions button {
-      flex: 1;
-      margin-bottom: 0;
-    }
-    
-    .progress-steps {
-      display: flex;
-      margin: 10px 0;
-      flex-wrap: wrap;
-    }
-    
-    .progress-step {
-      background: #1a1a1a;
-      padding: 5px 10px;
-      border-radius: 15px;
-      margin-right: 5px;
-      margin-bottom: 5px;
-      font-size: 12px;
-      color: #ccc;
-    }
-    
-    .progress-step.completed {
-      background: #1DB954;
-      color: #000;
-    }
-    
-    .progress-step.active {
-      background: #FFC107;
-      color: #000;
-    }
-    
-    .progress-step.error {
-      background: #E91E63;
-      color: #fff;
-    }
-    
-    .cache-size {
-      font-size: 12px;
-      color: #ccc;
-      margin-top: 10px;
-    }
-    
-    .remaining-storage {
-      width: 100%;
-      height: 5px;
-      background: #3E3E3E;
-      border-radius: 5px;
-      margin-top: 5px;
-      overflow: hidden;
-    }
-    
-    .storage-used {
-      height: 100%;
-      background: #1DB954;
-      border-radius: 5px;
-      transition: width 0.3s;
-    }
-    
-    .storage-warning {
-      background: #FFC107;
-    }
-    
-    .storage-critical {
-      background: #E91E63;
-    }
-    
-    /* New styles for parallel task indicators */
-    .parallel-tasks {
-      margin-top: 15px;
-      background: #1a1a1a;
-      padding: 15px;
-      border-radius: 10px;
-    }
-    
-    .parallel-task-item {
-      margin-bottom: 10px;
-    }
-    
-    .task-header {
-      display: flex;
-      justify-content: space-between;
-      margin-bottom: 5px;
-      font-size: 14px;
-    }
-    
-    .task-header span:last-child {
-      font-weight: bold;
-    }
-    
-    .task-processors {
-      display: flex;
-      gap: 5px;
-      margin-top: 8px;
-    }
-    
-    .processor-dot {
-      width: 12px;
-      height: 12px;
-      border-radius: 50%;
-      background: #3E3E3E;
-      transition: background 0.3s;
-    }
-    
-    .processor-dot.active {
-      background: #1DB954;
-      animation: pulse-processor 1s infinite alternate;
-    }
-    
-    @keyframes pulse-processor {
-      from {
-        opacity: 0.7;
-      }
-      to {
-        opacity: 1;
-      }
-    }
-  </style>
+  </script>
   <script src="https://cdn.jsdelivr.net/npm/react@18/umd/react.development.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/react-dom@18/umd/react-dom.development.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/@babel/standalone/babel.min.js"></script>
@@ -966,11 +20,53 @@
   <div id="app"></div>
 
   <script type="text/babel">
+    import { WebsimSocket, useQuery } from '@websim/use-query';
+    
     const { useState, useEffect, useRef, useMemo } = React;
+    
+    // Initialize WebsimSocket with proper schema
+    const room = new WebsimSocket({
+      schema: {
+        podcast_v3: {
+          id: "uuid",
+          title: "text",
+          description: "text",
+          topic: "text",
+          host: "jsonb",
+          guest: "jsonb",
+          script: "jsonb",
+          tracks: "jsonb",
+          images: "jsonb",
+          speakerAvatars: "jsonb",
+          tags: "jsonb",
+          usedCustomHostVoice: "boolean",
+          usedCustomGuestVoice: "boolean",
+          hostVoiceName: "text",
+          guestVoiceName: "text",
+          usedCustomHostAvatar: "boolean",
+          usedCustomGuestAvatar: "boolean",
+          useHostAvatarAsReference: "boolean",
+          useGuestAvatarAsReference: "boolean"
+        },
+        podcast_upvote_v3: {
+          id: "uuid",
+          podcastId: "uuid",
+          podcastTitle: "text"
+        },
+        user_preferences: {
+          id: "uuid",
+          defaultHostName: "text",
+          defaultGuestName: "text",
+          autoPlay: "boolean",
+          showCaptions: "boolean"
+        }
+      }
+    });
     
     // Podcast types
     const PODCAST_TYPE = 'podcast_v3';
     const PODCAST_UPVOTE_TYPE = 'podcast_upvote_v3';
+    const USER_PREFERENCES_TYPE = 'user_preferences';
     
     // Cache keys and constants
     const CACHE_VERSION = '1';
@@ -1346,14 +442,35 @@
       const audioRef = useRef(new Audio());
       const scriptContainerRef = useRef(null);
       
+      // New state for user preferences
+      const [userPreferences, setUserPreferences] = useState({
+        defaultHostName: "",
+        defaultGuestName: "",
+        autoPlay: false,
+        showCaptions: true
+      });
+      
       // Initialize WebsimSocket and load existing podcasts
       useEffect(() => {
         const newRoom = new WebsimSocket();
         setRoom(newRoom);
         
-        newRoom.initialize().then(() => {
-          setCurrentUser(newRoom.peers[newRoom.clientId]);
-          setUsers(newRoom.peers);
+        newRoom.initialize().then(async () => {
+          const currentUser = await window.websim.getCurrentUser();
+          setCurrentUser(currentUser);
+          
+          // Load user preferences
+          try {
+            const prefs = await newRoom.collection(USER_PREFERENCES_TYPE).filter({ id: currentUser.id }).getList();
+            if (prefs.length > 0) {
+              setUserPreferences(prefs[0]);
+              setHostName(prefs[0].defaultHostName || "");
+              setGuestName(prefs[0].defaultGuestName || "");
+              setShowImageCaption(prefs[0].showCaptions !== false);
+            }
+          } catch (error) {
+            console.log("No user preferences found, using defaults");
+          }
           
           // Subscribe to presence updates to track who's generating
           newRoom.subscribePresence((presence) => {
@@ -1418,22 +535,18 @@
       }, []);
       
       // Load podcasts and upvotes from database
-      useEffect(() => {
-        if (!room) return;
-        
-        const podcastsUnsubscribe = room.collection(PODCAST_TYPE).subscribe((latestPodcasts) => {
-          setPodcasts(latestPodcasts.sort((a, b) => new Date(b.created_at) - new Date(a.created_at)));
-        });
-        
-        const upvotesUnsubscribe = room.collection(PODCAST_UPVOTE_TYPE).subscribe((latestUpvotes) => {
-          setUpvotes(latestUpvotes);
-        });
-        
-        return () => {
-          podcastsUnsubscribe();
-          upvotesUnsubscribe();
-        };
-      }, [room]);
+      const { data: podcasts = [], loading: podcastsLoading } = useQuery(
+        room.collection(PODCAST_TYPE)
+      );
+      
+      const { data: upvotes = [], loading: upvotesLoading } = useQuery(
+        room.collection(PODCAST_UPVOTE_TYPE)
+      );
+      
+      // Sort podcasts by creation date
+      const sortedPodcasts = useMemo(() => {
+        return [...podcasts].sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
+      }, [podcasts]);
       
       // Scroll to current script line when it changes
       useEffect(() => {
@@ -2472,10 +1585,10 @@
       
       // Get filtered podcasts based on current tab, search query, and filter type
       const getFilteredPodcasts = () => {
-        if (!podcasts || podcasts.length === 0) return [];
+        if (!sortedPodcasts || sortedPodcasts.length === 0) return [];
         
         // Start with all podcasts
-        let filtered = [...podcasts];
+        let filtered = [...sortedPodcasts];
         
         // Filter by tab selection
         if (activeTab === 'my-podcasts' && currentUser) {
@@ -2529,7 +1642,7 @@
       
       // Get the list of podcasts to display based on filters
       const filteredPodcasts = useMemo(() => getFilteredPodcasts(), [
-        podcasts, upvotes, activeTab, searchQuery, filterType, currentUser
+        sortedPodcasts, upvotes, activeTab, searchQuery, filterType, currentUser
       ]);
       
       const renderGeneratingUsers = () => {
@@ -2559,20 +1672,26 @@
       const renderCacheInfo = () => {
         return (
           <div className="cache-info">
-            <div>
-              <strong>Cache Size:</strong> {cacheSize} MB
-              <div className="remaining-storage">
-                <div 
-                  className={`storage-used ${storageUsed > 80 ? 'storage-critical' : storageUsed > 60 ? 'storage-warning' : ''}`} 
-                  style={{ width: `${storageUsed}%` }}
-                ></div>
-              </div>
-              <div className="cache-size">
-                {storageUsed}% of available storage used
-                {storageUsed > 80 && <span> - Consider clearing cache</span>}
+            <h4>Storage & Cache</h4>
+            <div className="cache-stats">
+              <div>
+                <strong>Cache Size:</strong> {cacheSize} MB
+                <div className="cache-size">
+                  {storageUsed}% of available storage used
+                  {storageUsed > 80 && <span> - Consider clearing cache</span>}
+                </div>
               </div>
             </div>
-            <button onClick={clearAllCache}>Clear Cache</button>
+            <div className="remaining-storage">
+              <div 
+                className={`storage-used ${storageUsed > 80 ? 'storage-critical' : storageUsed > 60 ? 'storage-warning' : ''}`} 
+                style={{ width: `${storageUsed}%` }}
+              ></div>
+            </div>
+            <div className="cache-actions">
+              <button onClick={clearAllCache}>Clear All Cache</button>
+              <button onClick={() => setDrafts(cacheUtils.getDrafts())}>Refresh Drafts</button>
+            </div>
           </div>
         );
       };
@@ -3112,8 +2231,8 @@
       };
       
       const getMyPodcastsCount = () => {
-        if (!currentUser || !podcasts) return 0;
-        return podcasts.filter(podcast => podcast.username === currentUser.username).length;
+        if (!currentUser || !sortedPodcasts) return 0;
+        return sortedPodcasts.filter(podcast => podcast.username === currentUser.username).length;
       };
       
       const getUpvotedCount = () => {
@@ -3163,6 +2282,11 @@
           
           <div className="podcast-controls">
             <h2>Create a New Podcast</h2>
+            
+            {podcastsLoading && (
+              <div className="status">Loading podcasts...</div>
+            )}
+            
             <input
               type="text"
               placeholder="Enter a podcast topic or theme..."
@@ -3174,25 +2298,24 @@
             <div className="host-guest-options-section">
               <h3 className="section-header">Host & Guest Configuration</h3>
             
-              {/* Add custom name inputs */}
-              <div style={{ display: 'flex', gap: '10px', marginBottom: '15px' }}>
-                <div style={{ flex: 1 }}>
-                  <label style={{ display: 'block', marginBottom: '5px', fontWeight: 'bold' }}>Custom Host Name (Optional)</label>
+              <div className="name-inputs-grid">
+                <div className="input-group">
+                  <label>Host Name (Optional)</label>
                   <input
                     type="text"
                     placeholder="e.g., Alex Johnson"
                     value={hostName}
-                    onChange={(e) => setHostName(e.target.value)}
+                    onChange={(e) => updateHostName(e.target.value)}
                     disabled={isGenerating}
                   />
                 </div>
-                <div style={{ flex: 1 }}>
-                  <label style={{ display: 'block', marginBottom: '5px', fontWeight: 'bold' }}>Custom Guest Name (Optional)</label>
+                <div className="input-group">
+                  <label>Guest Name (Optional)</label>
                   <input
                     type="text"
                     placeholder="e.g., Dr. Jamie Smith"
                     value={guestName}
-                    onChange={(e) => setGuestName(e.target.value)}
+                    onChange={(e) => updateGuestName(e.target.value)}
                     disabled={isGenerating}
                   />
                 </div>
@@ -3371,7 +2494,42 @@
           <div className="podcasts-list">
             <h2>Podcast Library</h2>
             
-            {renderCacheInfo()}
+            <div className="library-header">
+              {renderCacheInfo()}
+              
+              {/* User preferences */}
+              <div className="user-preferences">
+                <h4>Preferences</h4>
+                <div className="preference-controls">
+                  <label className="preference-item">
+                    <input
+                      type="checkbox"
+                      checked={userPreferences.autoPlay}
+                      onChange={(e) => saveUserPreferences({
+                        ...userPreferences,
+                        autoPlay: e.target.checked
+                      })}
+                    />
+                    Auto-play new podcasts
+                  </label>
+                  <label className="preference-item">
+                    <input
+                      type="checkbox"
+                      checked={userPreferences.showCaptions}
+                      onChange={(e) => {
+                        const newValue = e.target.checked;
+                        setShowImageCaption(newValue);
+                        saveUserPreferences({
+                          ...userPreferences,
+                          showCaptions: newValue
+                        });
+                      }}
+                    />
+                    Show image captions by default
+                  </label>
+                </div>
+              </div>
+            </div>
             
             {/* Tab navigation */}
             <div className="podcast-tabs">
@@ -3379,7 +2537,7 @@
                 className={`podcast-tab ${activeTab === 'all' ? 'active' : ''}`}
                 onClick={() => setActiveTab('all')}
               >
-                All Podcasts <span className="badge-count">{podcasts.length}</span>
+                All Podcasts <span className="badge-count">{sortedPodcasts.length}</span>
               </div>
               
               <div 
@@ -3427,74 +2585,93 @@
             
             {/* Display podcasts or drafts based on active tab */}
             {activeTab === 'drafts' ? (
-              renderDrafts()
+              <div className="drafts-section">
+                <div className="drafts-header">
+                  <h3>Saved Drafts</h3>
+                  <span className="draft-count">{drafts.length} drafts</span>
+                </div>
+                {renderDrafts()}
+              </div>
             ) : (
-              filteredPodcasts.length === 0 ? (
-                <p className="no-results">
-                  {podcasts.length === 0 
-                    ? "No podcasts have been generated yet. Be the first!" 
-                    : "No podcasts match your current filters."}
-                </p>
-              ) : (
-                filteredPodcasts.map(podcast => (
-                  <div 
-                    key={podcast.id} 
-                    className={`podcast-entry ${playingPodcast?.id === podcast.id ? 'now-playing' : ''}`}
-                    onClick={() => handlePlayPodcast(podcast)}
-                  >
-                    <h3>{podcast.title}</h3>
-                    <p>{podcast.description}</p>
-                    
-                    <div className="creator-info">
-                      <img 
-                        src={`https://images.websim.ai/avatar/${podcast.username}`} 
-                        alt={podcast.username}
-                        className="creator-avatar"
-                      />
-                      <span className="creator-name">{podcast.username}</span>
-                    </div>
-                    
-                    {/* Display tags */}
-                    {podcast.tags && podcast.tags.length > 0 && (
-                      <div>
-                        {podcast.tags.map((tag, index) => (
-                          <span key={index} className="tag">{tag}</span>
-                        ))}
-                      </div>
-                    )}
-                    
-                    {/* Show custom voice indicator */}
-                    {(podcast.usedCustomHostVoice || podcast.usedCustomGuestVoice) && (
-                      <div style={{ marginTop: '5px' }}>
-                        <small>
-                          {podcast.usedCustomHostVoice && (
-                            <span className="voice-badge">{podcast.hostVoiceName || "Custom Host Voice"}</span>
-                          )}
-                          {podcast.usedCustomGuestVoice && (
-                            <span className="voice-badge">{podcast.guestVoiceName || "Custom Guest Voice"}</span>
-                          )}
-                        </small>
-                      </div>
-                    )}
-                    
-                    {/* Show image count if available */}
-                    {podcast.images && <small> • {podcast.images.length} images</small>}
-                    
-                    {/* Upvote button */}
-                    <div 
-                      className={`upvote-button ${hasUserUpvoted(podcast.id) ? 'upvoted' : ''}`}
-                      onClick={(e) => handleUpvote(podcast, e)}
-                    >
-                      ▲
-                    </div>
-                    
-                    {/* Upvote count */}
-                    <div className={`upvote-count ${hasUserUpvoted(podcast.id) ? 'upvoted' : ''}`}>
-                      {countUpvotes(podcast.id)}
-                    </div>
+              <div className="podcasts-section">
+                {filteredPodcasts.length === 0 ? (
+                  <div className="empty-state">
+                    {sortedPodcasts.length === 0 
+                      ? (
+                        <div>
+                          <h3>No podcasts yet</h3>
+                          <p>Be the first to generate an AI podcast!</p>
+                        </div>
+                      ) : (
+                        <div>
+                          <h3>No results found</h3>
+                          <p>Try adjusting your search or filters.</p>
+                        </div>
+                      )}
                   </div>
-                ))
-              )
+                ) : (
+                  <div className="podcasts-grid">
+                    {filteredPodcasts.map(podcast => (
+                      <div 
+                        key={podcast.id} 
+                        className={`podcast-card ${playingPodcast?.id === podcast.id ? 'now-playing' : ''}`}
+                        onClick={() => handlePlayPodcast(podcast)}
+                      >
+                        <h3>{podcast.title}</h3>
+                        <p>{podcast.description}</p>
+                        
+                        <div className="creator-info">
+                          <img 
+                            src={`https://images.websim.ai/avatar/${podcast.username}`} 
+                            alt={podcast.username}
+                            className="creator-avatar"
+                          />
+                          <span className="creator-name">{podcast.username}</span>
+                        </div>
+                        
+                        {/* Display tags */}
+                        {podcast.tags && podcast.tags.length > 0 && (
+                          <div>
+                            {podcast.tags.map((tag, index) => (
+                              <span key={index} className="tag">{tag}</span>
+                            ))}
+                          </div>
+                        )}
+                        
+                        {/* Show custom voice indicator */}
+                        {(podcast.usedCustomHostVoice || podcast.usedCustomGuestVoice) && (
+                          <div style={{ marginTop: '5px' }}>
+                            <small>
+                              {podcast.usedCustomHostVoice && (
+                                <span className="voice-badge">{podcast.hostVoiceName || "Custom Host Voice"}</span>
+                              )}
+                              {podcast.usedCustomGuestVoice && (
+                                <span className="voice-badge">{podcast.guestVoiceName || "Custom Guest Voice"}</span>
+                              )}
+                            </small>
+                          </div>
+                        )}
+                        
+                        {/* Show image count if available */}
+                        {podcast.images && <small> • {podcast.images.length} images</small>}
+                        
+                        {/* Upvote button */}
+                        <div 
+                          className={`upvote-button ${hasUserUpvoted(podcast.id) ? 'upvoted' : ''}`}
+                          onClick={(e) => handleUpvote(podcast, e)}
+                        >
+                          ▲
+                        </div>
+                        
+                        {/* Upvote count */}
+                        <div className={`upvote-count ${hasUserUpvoted(podcast.id) ? 'upvoted' : ''}`}>
+                          {countUpvotes(podcast.id)}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
             )}
           </div>
           
@@ -3507,6 +2684,38 @@
         </div>
       );
     }
+    
+    // Save user preferences
+    const saveUserPreferences = async (newPreferences) => {
+      if (!currentUser) return;
+      
+      try {
+        await room.collection(USER_PREFERENCES_TYPE).upsert({
+          id: currentUser.id,
+          ...newPreferences
+        });
+        setUserPreferences(newPreferences);
+      } catch (error) {
+        console.error("Error saving preferences:", error);
+      }
+    };
+    
+    // Update host/guest names and save to preferences
+    const updateHostName = (name) => {
+      setHostName(name);
+      saveUserPreferences({
+        ...userPreferences,
+        defaultHostName: name
+      });
+    };
+    
+    const updateGuestName = (name) => {
+      setGuestName(name);
+      saveUserPreferences({
+        ...userPreferences,
+        defaultGuestName: name
+      });
+    };
     
     ReactDOM.render(<App />, document.getElementById('app'));
   </script>
